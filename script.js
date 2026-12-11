@@ -371,7 +371,7 @@ function dashboardHTML() {
         <div class="account-row" style="cursor:pointer;padding:12px 0;" onclick="openBuyWithService('${escapeHtml(s.id)}')">
           <div>
             <b>${s.country === "IN" ? "🇮🇳" : s.country === "US" ? "🇺🇸" : "🌍"} ${escapeHtml(s.service)}</b><br>
-            <small style="color:#94a3b8;">${escapeHtml(s.country)} (${escapeHtml(s.dial_code)}) · Instant OTP</small>
+            <small style="color:#94a3b8;">${escapeHtml(s.country)} (${escapeHtml(s.dial_code)})${s.stock > 0 ? ` · ${s.stock} in stock` : ""}</small>
           </div>
           <div style="display:flex;align-items:center;gap:8px;">
             <b style="color:#19c985;">₹${Number(s.price).toFixed(2)}</b>
@@ -473,9 +473,9 @@ function numbersHTML() {
         <option value="US">🇺🇸 United States</option>
       </select>
       <label>SEARCH SERVICE</label>
-      <input class="page-input" id="serviceSearch" placeholder="Search WhatsApp, Telegram, Gmail, Any other..." oninput="updateNumberCards()">
+      <input class="page-input" id="serviceSearch" placeholder="Search Truecaller, Gmail, Instagram, Any other..." oninput="updateNumberCards()">
     </div>
-    <div class="panel selected-service" id="selectedServiceBox" style="margin-top:14px;border:1px solid #19c985;">
+    <div class="panel selected-service" id="selectedServiceBox" style="margin-top:14px;border:1.5px solid #19c985;">
       <h3>Selected Service</h3>
       <p id="selectedService" style="font-weight:700;color:#19c985;">${escapeHtml(selText)}</p>
       <button class="primary-btn" id="buyNumberBtn" onclick="purchaseSelectedNumber()">Buy Now</button>
@@ -512,14 +512,17 @@ function updateNumberCards() {
     const cardStyle = isSelected
       ? "cursor:pointer;border:1.5px solid #19c985;background:rgba(25,201,133,0.08);"
       : "cursor:pointer;";
+    const stockTag = item.stock > 0
+      ? `<span style="color:#19c985;font-size:11px;font-weight:700;">● ${item.stock} in stock</span>`
+      : `<span style="color:#64748b;font-size:11px;">● Out of stock</span>`;
     return `
       <div class="number-card" style="${cardStyle}" onclick="selectNumberService('${escapeHtml(item.id)}')">
         <div class="number-top">
           <div class="service-icon ${colors[idx % colors.length]}">${escapeHtml(item.service[0])}</div>
-          <span class="available">${escapeHtml(item.country)} (${escapeHtml(item.dial_code)})${item.stock > 0 ? ` · ${item.stock} left` : ""}</span>
+          <span class="available">${escapeHtml(item.country)} (${escapeHtml(item.dial_code)})</span>
         </div>
         <h3>${escapeHtml(item.service)}</h3>
-        <p>Instant virtual number</p>
+        <p>${stockTag}</p>
         <div class="number-bottom">
           <b>₹${Number(item.price).toFixed(2)}</b>
           <button type="button" onclick="event.stopPropagation();selectNumberService('${escapeHtml(item.id)}')">${isSelected ? "Selected ✓" : "Select"}</button>
@@ -586,7 +589,7 @@ function emailsHTML() {
       <label>SEARCH EMAIL SERVICE</label>
       <input class="page-input" id="emailSearch" placeholder="Search Temp Mail, Alias..." oninput="updateEmailCards()">
     </div>
-    <div class="panel selected-service" id="selectedEmailBox" style="margin-top:14px;border:1px solid #19c985;">
+    <div class="panel selected-service" id="selectedEmailBox" style="margin-top:14px;border:1.5px solid #19c985;">
       <h3>Selected Email</h3>
       <p id="selectedEmail" style="font-weight:700;color:#19c985;">Tap any email service below to select</p>
       <button class="primary-btn" id="buyEmailBtn" onclick="purchaseSelectedEmail()">Buy Email</button>
