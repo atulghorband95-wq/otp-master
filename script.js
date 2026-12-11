@@ -110,7 +110,6 @@ async function apiRequest(path, options = {}) {
       const data = await response.json().catch(() => ({}));
       if (!response.ok || data.success === false) {
         if (response.status === 401 && appState.token) {
-          // If saved admin key exists, silently renew session without asking password
           if (appState.adminKey) {
             const renewed = await loginWithAdminKey(appState.adminKey, true);
             if (renewed) {
@@ -424,7 +423,7 @@ function renderActiveNumbersSection() {
     return `
       <div class="panel" style="margin-top:18px;text-align:center;">
         <h3>Active Numbers (0)</h3>
-        <p class="demo-note">Select a service above and click Buy Now — your number & live OTP will appear right here.</p>
+        <p class="demo-note">Select a service and click Buy Now — your number & live OTP will appear right here.</p>
       </div>
     `;
   }
@@ -462,7 +461,7 @@ function numbersHTML() {
   const preSelected = appState.services.numbers.find(s => s.id === appState.selectedNumberId);
   const selText = preSelected
     ? `${preSelected.service} (${preSelected.country}) — ₹${Number(preSelected.price).toFixed(2)}`
-    : "No service selected";
+    : "Tap any service card below to select";
 
   return `
     <div class="section-heading"><h2>Buy Virtual Numbers</h2><p>Choose your country and preferred service.</p></div>
@@ -476,15 +475,15 @@ function numbersHTML() {
       <label>SEARCH SERVICE</label>
       <input class="page-input" id="serviceSearch" placeholder="Search WhatsApp, Telegram, Gmail, Any other..." oninput="updateNumberCards()">
     </div>
-    <div class="section-heading"><h2>Available Services</h2><p id="countryLabel">Live services</p></div>
-    <div class="number-grid" id="numberGrid"></div>
-    <div class="panel selected-service">
+    <div class="panel selected-service" id="selectedServiceBox" style="margin-top:14px;border:1px solid #19c985;">
       <h3>Selected Service</h3>
-      <p id="selectedService">${escapeHtml(selText)}</p>
+      <p id="selectedService" style="font-weight:700;color:#19c985;">${escapeHtml(selText)}</p>
       <button class="primary-btn" id="buyNumberBtn" onclick="purchaseSelectedNumber()">Buy Now</button>
       <p id="purchaseMessage" style="margin-top:10px;"></p>
     </div>
     <div id="activeNumbersContainer">${renderActiveNumbersSection()}</div>
+    <div class="section-heading" style="margin-top:18px;"><h2>Available Services</h2><p id="countryLabel">Live services</p></div>
+    <div class="number-grid" id="numberGrid"></div>
   `;
 }
 
@@ -508,35 +507,50 @@ function updateNumberCards() {
       ? `Showing ${visible.length} of ${filtered.length} services (type above to search all)`
       : `Showing ${filtered.length} live services`;
   }
-  grid.innerHTML = visible.map((item, idx) => `
-    <div class="number-card">
-      <div class="number-top">
-        <div class="service-icon ${colors[idx % colors.length]}">${escapeHtml(item.service[0])}</div>
-        <span class="available">${escapeHtml(item.country)} (${escapeHtml(item.dial_code)})${item.stock > 0 ? ` · ${item.stock} left` : ""}</span>
+  grid.innerHTML = visible.map((item, idx) => {
+    const isSelected = appState.selectedNumberId === item.id;
+    const cardStyle = isSelected
+      ? "cursor:pointer;border:1.5px solid #19c985;background:rgba(25,201,133,0.08);"
+      : "cursor:pointer;";
+    return `
+      <div class="number-card" style="${cardStyle}" onclick="selectNumberService('${escapeHtml(item.id)}')">
+        <div class="number-top">
+          <div class="service-icon ${colors[idx % colors.length]}">${escapeHtml(item.service[0])}</div>
+          <span class="available">${escapeHtml(item.country)} (${escapeHtml(item.dial_code)})${item.stock > 0 ? ` · ${item.stock} left` : ""}</span>
+        </div>
+        <h3>${escapeHtml(item.service)}</h3>
+        <p>Instant virtual number</p>
+        <div class="number-bottom">
+          <b>₹${Number(item.price).toFixed(2)}</b>
+          <button type="button" onclick="event.stopPropagation();selectNumberService('${escapeHtml(item.id)}')">${isSelected ? "Selected ✓" : "Select"}</button>
+        </div>
       </div>
-      <h3>${escapeHtml(item.service)}</h3>
-      <p>Instant virtual number</p>
-      <div class="number-bottom">
-        <b>₹${Number(item.price).toFixed(2)}</b>
-        <button onclick="selectNumberService('${escapeHtml(item.id)}')">Select</button>
-      </div>
-    </div>
-  `).join("");
+    `;
+  }).join("");
 }
 
 function selectNumberService(serviceId) {
   const item = appState.services.numbers.find(s => s.id === serviceId);
   if (!item) return;
   appState.selectedNumberId = item.id;
-  document.getElementById("selectedService").textContent = `${item.service} (${item.country}) — ₹${Number(item.price).toFixed(2)}`;
-  document.getElementById("purchaseMessage").textContent = "";
+  const selEl = document.getElementById("selectedService");
+  if (selEl) {
+    selEl.textContent = `${item.service} (${item.country}) — ₹${Number(item.price).toFixed(2)}`;
+  }
+  const msgEl = document.getElementById("purchaseMessage");
+  if (msgEl) msgEl.textContent = "";
+  updateNumberCards();
+  const box = document.getElementById("selectedServiceBox");
+  if (box) {
+    box.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
 }
 
 async function purchaseSelectedNumber() {
   const msg = document.getElementById("purchaseMessage");
   const btn = document.getElementById("buyNumberBtn");
   if (!appState.selectedNumberId) {
-    msg.textContent = "Please select a service first.";
+    msg.textContent = "Please tap any service card below first.";
     msg.style.color = "#ff7777";
     return;
   }
@@ -572,17 +586,17 @@ function emailsHTML() {
       <label>SEARCH EMAIL SERVICE</label>
       <input class="page-input" id="emailSearch" placeholder="Search Temp Mail, Alias..." oninput="updateEmailCards()">
     </div>
-    <div class="section-heading">
+    <div class="panel selected-service" id="selectedEmailBox" style="margin-top:14px;border:1px solid #19c985;">
+      <h3>Selected Email</h3>
+      <p id="selectedEmail" style="font-weight:700;color:#19c985;">Tap any email service below to select</p>
+      <button class="primary-btn" id="buyEmailBtn" onclick="purchaseSelectedEmail()">Buy Email</button>
+      <p id="emailMessage" style="margin-top:10px;"></p>
+    </div>
+    <div class="section-heading" style="margin-top:18px;">
       <h2>Email Services</h2>
       <p>Live catalogue</p>
     </div>
     <div class="number-grid" id="emailGrid"></div>
-    <div class="panel selected-service">
-      <h3>Selected Email</h3>
-      <p id="selectedEmail">No email selected</p>
-      <button class="primary-btn" id="buyEmailBtn" onclick="purchaseSelectedEmail()">Buy Email</button>
-      <p id="emailMessage" style="margin-top:10px;"></p>
-    </div>
   `;
 }
 
@@ -597,28 +611,39 @@ function updateEmailCards() {
     grid.innerHTML = `<div class="panel empty-state"><b>No matching email services</b><p>Try another search.</p></div>`;
     return;
   }
-  grid.innerHTML = filtered.map((item, idx) => `
-    <div class="number-card">
-      <div class="number-top">
-        <div class="service-icon ${colors[idx % colors.length]}">✉</div>
-        <span class="available">@${escapeHtml(item.domain)}</span>
+  grid.innerHTML = filtered.map((item, idx) => {
+    const isSelected = appState.selectedEmailId === item.id;
+    const cardStyle = isSelected
+      ? "cursor:pointer;border:1.5px solid #19c985;background:rgba(25,201,133,0.08);"
+      : "cursor:pointer;";
+    return `
+      <div class="number-card" style="${cardStyle}" onclick="selectEmailService('${escapeHtml(item.id)}')">
+        <div class="number-top">
+          <div class="service-icon ${colors[idx % colors.length]}">✉</div>
+          <span class="available">@${escapeHtml(item.domain)}</span>
+        </div>
+        <h3>${escapeHtml(item.service)}</h3>
+        <p>Instant inbox activation</p>
+        <div class="number-bottom">
+          <b>₹${Number(item.price).toFixed(2)}</b>
+          <button type="button" onclick="event.stopPropagation();selectEmailService('${escapeHtml(item.id)}')">${isSelected ? "Selected ✓" : "Select"}</button>
+        </div>
       </div>
-      <h3>${escapeHtml(item.service)}</h3>
-      <p>Instant inbox activation</p>
-      <div class="number-bottom">
-        <b>₹${Number(item.price).toFixed(2)}</b>
-        <button onclick="selectEmailService('${escapeHtml(item.id)}')">Select</button>
-      </div>
-    </div>
-  `).join("");
+    `;
+  }).join("");
 }
 
 function selectEmailService(serviceId) {
   const item = appState.services.emails.find(e => e.id === serviceId);
   if (!item) return;
   appState.selectedEmailId = item.id;
-  document.getElementById("selectedEmail").textContent = `${item.service} — ₹${Number(item.price).toFixed(2)}`;
-  document.getElementById("emailMessage").textContent = "";
+  const selEl = document.getElementById("selectedEmail");
+  if (selEl) selEl.textContent = `${item.service} — ₹${Number(item.price).toFixed(2)}`;
+  const msgEl = document.getElementById("emailMessage");
+  if (msgEl) msgEl.textContent = "";
+  updateEmailCards();
+  const box = document.getElementById("selectedEmailBox");
+  if (box) box.scrollIntoView({ behavior: "smooth", block: "center" });
 }
 
 async function purchaseSelectedEmail() {
@@ -1199,4 +1224,3 @@ document.querySelectorAll(".nav-link").forEach(link => {
     showPage(activeNav ? activeNav.dataset.page : "dashboard", activeNav);
   }
 })();
-
