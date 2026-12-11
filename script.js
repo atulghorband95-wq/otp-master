@@ -440,16 +440,18 @@ function renderActiveNumbersSection() {
             <b style="font-family:monospace;font-size:16px;">${escapeHtml(o.assigned_value)}</b>
             <button class="primary-btn" style="padding:6px 12px;font-size:12px;" onclick="copyText('${escapeHtml(o.assigned_value)}','Number Copied')">COPY</button>
           </div>
-          <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-radius:8px;background:#111822;margin-bottom:10px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-radius:8px;background:#111822;margin-bottom:${!o.otp_code && o.status === "active" ? "10px" : "4px"};">
             ${o.otp_code
               ? `<b style="font-family:monospace;font-size:17px;color:#19c985;">OTP: ${escapeHtml(o.otp_code)}</b>
                  <button class="primary-btn" style="padding:6px 12px;font-size:12px;" onclick="copyText('${escapeHtml(o.otp_code)}','OTP Copied')">COPY OTP</button>`
               : `<span style="color:#eab308;font-size:13px;">⏳ Waiting for SMS •••••</span>
                  <button class="secondary-btn" style="padding:6px 10px;font-size:12px;" onclick="checkOrderSms('${escapeHtml(o.id)}')">CHECK SMS</button>`}
           </div>
-          <div style="display:flex;gap:8px;">
-            <button class="secondary-btn" style="flex:1;border-color:#ff7777;color:#ff7777;" onclick="cancelOrder('${escapeHtml(o.id)}')">CANCEL</button>
-          </div>
+          ${!o.otp_code && o.status === "active"
+            ? `<div style="display:flex;gap:8px;">
+                 <button class="secondary-btn" style="flex:1;border-color:#ff7777;color:#ff7777;" onclick="cancelOrder('${escapeHtml(o.id)}')">CANCEL</button>
+               </div>`
+            : `<div style="font-size:12px;color:#19c985;text-align:center;padding-top:4px;font-weight:600;">✓ Verification Complete</div>`}
         </div>
       `).join("")}
     </div>
@@ -915,7 +917,7 @@ function renderOrdersList(typeFilter, emptyTitle, emptySub) {
       </div>
       <div>
         ${o.otp_code ? `<b>OTP: ${escapeHtml(o.otp_code)}</b>` : ""}
-        ${o.status === "active"
+        ${o.status === "active" && !o.otp_code
           ? `<button class="secondary-btn" onclick="checkOrderSms('${escapeHtml(o.id)}')">Refresh</button>
              <button class="secondary-btn" onclick="cancelOrder('${escapeHtml(o.id)}')">Cancel</button>`
           : ""}
