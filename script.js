@@ -1,4 +1,4 @@
- const API_BASE_URL = "https://otp-master-backend-1.onrender.com";
+const API_BASE_URL = "https://otp-master-backend-1.onrender.com";
 
 const pageData = {
   dashboard: ["Dashboard", "Your account overview"],
@@ -16,6 +16,7 @@ const pageData = {
 
 const appState = {
   token: localStorage.getItem("otpm_token") || "",
+  adminKey: localStorage.getItem("otpm_admin_key") || "",
   user: null,
   wallet: { balance: 0, currency: "INR" },
   transactions: [],
@@ -71,6 +72,34 @@ function updateHeaderUI() {
   });
 }
 
+async function loginWithAdminKey(secretKey, silent = false) {
+  const key = String(secretKey || "").trim();
+  if (!key) return false;
+  try {
+    const response = await fetch(`${API_BASE_URL}/api/auth/admin-magic`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ admin_key: key })
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.success || !data.access_token) {
+      if (!silent) alert(data.message || "Admin access key invalid hai");
+      return false;
+    }
+    appState.token = data.access_token;
+    appState.adminKey = key;
+    appState.user = data.user;
+    appState.wallet = data.wallet || { balance: 0, currency: "INR" };
+    localStorage.setItem("otpm_token", appState.token);
+    localStorage.setItem("otpm_admin_key", key);
+    updateHeaderUI();
+    return true;
+  } catch (err) {
+    if (!silent) alert("Backend se connect nahi ho paya. 10 second baad refresh karein.");
+    return false;
+  }
+}
+
 async function apiRequest(path, options = {}) {
   const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
   if (appState.token) headers.Authorization = `Bearer ${appState.token}`;
@@ -80,7 +109,17 @@ async function apiRequest(path, options = {}) {
       const response = await fetch(`${API_BASE_URL}${path}`, { ...options, headers });
       const data = await response.json().catch(() => ({}));
       if (!response.ok || data.success === false) {
-        if (response.status === 401 && appState.token) logoutUser(false);
+        if (response.status === 401 && appState.token) {
+          // If saved admin key exists, silently renew session without asking password
+          if (appState.adminKey) {
+            const renewed = await loginWithAdminKey(appState.adminKey, true);
+            if (renewed) {
+              headers.Authorization = `Bearer ${appState.token}`;
+              continue;
+            }
+          }
+          logoutUser(false);
+        }
         throw new Error(data.message || "Request failed");
       }
       return data;
@@ -159,7 +198,10 @@ function renderAuthBox() {
         <button class="primary-btn" id="authSubmitBtn" onclick="submitAuthForm()">${isLogin ? "Login" : "Create Account"}</button>
         <button class="secondary-btn" onclick="toggleAuthMode()">${isLogin ? "New user? Sign up" : "Already have an account? Login"}</button>
       </div>
-      ${isLogin ? `<div style="margin-top:12px;"><a href="#" onclick="event.preventDefault();setAuthMode('forgot');" style="color:#94a3b8;font-size:13px;text-decoration:underline;">Forgot Password?</a></div>` : ""}
+      ${isLogin ? `<div style="margin-top:12px;display:flex;justify-content:space-between;align-items:center;">
+        <a href="#" onclick="event.preventDefault();setAuthMode('forgot');" style="color:#94a3b8;font-size:13px;text-decoration:underline;">Forgot Password?</a>
+        <a href="#" onclick="event.preventDefault();promptAdminQuickLogin();" style="color:#19c985;font-size:13px;text-decoration:none;font-weight:700;">Admin Key Login →</a>
+      </div>` : ""}
       <p id="authFeedback" style="margin-top:12px;"></p>
       <div id="forgotPromptBox" style="display:none;margin-top:10px;padding:10px 12px;border-radius:10px;background:rgba(239,68,68,0.12);border:1px solid rgba(239,68,68,0.35);">
         <span style="font-size:13px;color:#fca5a5;">Incorrect password? </span>
@@ -167,6 +209,16 @@ function renderAuthBox() {
       </div>
     </div>
   `;
+}
+
+async function promptAdminQuickLogin() {
+  const key = prompt("Apna Secret Admin Access Key daalein (ek hi baar daalna hoga):");
+  if (!key) return;
+  const ok = await loginWithAdminKey(key, false);
+  if (ok) {
+    await syncAccountData();
+    showPage("admin");
+  }
 }
 
 function setAuthMode(newMode) {
@@ -282,11 +334,13 @@ async function submitAuthForm() {
 
 function logoutUser(reload = true) {
   appState.token = "";
+  appState.adminKey = "";
   appState.user = null;
   appState.wallet = { balance: 0, currency: "INR" };
   appState.orders = [];
   appState.transactions = [];
   localStorage.removeItem("otpm_token");
+  localStorage.removeItem("otpm_admin_key");
   updateHeaderUI();
   if (reload) showPage("dashboard");
 }
@@ -420,7 +474,7 @@ function numbersHTML() {
         <option value="US">🇺🇸 United States</option>
       </select>
       <label>SEARCH SERVICE</label>
-      <input class="page-input" id="serviceSearch" placeholder="Search WhatsApp, Telegram..." oninput="updateNumberCards()">
+      <input class="page-input" id="serviceSearch" placeholder="Search WhatsApp, Telegram, Gmail, Any other..." oninput="updateNumberCards()">
     </div>
     <div class="section-heading"><h2>Available Services</h2><p id="countryLabel">Live services</p></div>
     <div class="number-grid" id="numberGrid"></div>
@@ -436,21 +490,29 @@ function numbersHTML() {
 
 function updateNumberCards() {
   const country = document.getElementById("countrySelect").value;
-  const search = document.getElementById("serviceSearch").value.toLowerCase();
+  const search = document.getElementById("serviceSearch").value.toLowerCase().trim();
   const grid = document.getElementById("numberGrid");
+  const label = document.getElementById("countryLabel");
   const colors = ["green", "blue", "purple", "orange"];
   const filtered = appState.services.numbers.filter(item =>
     item.service.toLowerCase().includes(search) && (country === "ALL" || item.country === country)
   );
   if (!filtered.length) {
+    if (label) label.textContent = "0 services found";
     grid.innerHTML = `<div class="panel empty-state"><b>No matching services</b><p>Try another search or country.</p></div>`;
     return;
   }
-  grid.innerHTML = filtered.map((item, idx) => `
+  const visible = filtered.slice(0, 60);
+  if (label) {
+    label.textContent = filtered.length > visible.length
+      ? `Showing ${visible.length} of ${filtered.length} services (type above to search all)`
+      : `Showing ${filtered.length} live services`;
+  }
+  grid.innerHTML = visible.map((item, idx) => `
     <div class="number-card">
       <div class="number-top">
         <div class="service-icon ${colors[idx % colors.length]}">${escapeHtml(item.service[0])}</div>
-        <span class="available">${escapeHtml(item.country)} (${escapeHtml(item.dial_code)})</span>
+        <span class="available">${escapeHtml(item.country)} (${escapeHtml(item.dial_code)})${item.stock > 0 ? ` · ${item.stock} left` : ""}</span>
       </div>
       <h3>${escapeHtml(item.service)}</h3>
       <p>Instant virtual number</p>
@@ -1116,9 +1178,24 @@ document.querySelectorAll(".nav-link").forEach(link => {
 });
 
 (async function initApp() {
+  const urlParams = new URLSearchParams(window.location.search);
+  const magicKeyFromUrl = urlParams.get("admin");
+
+  if (magicKeyFromUrl) {
+    window.history.replaceState({}, document.title, window.location.pathname);
+    await loginWithAdminKey(magicKeyFromUrl, false);
+  } else if (!appState.token && appState.adminKey) {
+    await loginWithAdminKey(appState.adminKey, true);
+  }
+
   updateHeaderUI();
-  showPage("dashboard");
+  showPage(magicKeyFromUrl && appState.token ? "admin" : "dashboard");
   await syncAccountData();
-  const activeNav = document.querySelector(".nav-link.active");
-  showPage(activeNav ? activeNav.dataset.page : "dashboard", activeNav);
+
+  if (magicKeyFromUrl && appState.token) {
+    showPage("admin");
+  } else {
+    const activeNav = document.querySelector(".nav-link.active");
+    showPage(activeNav ? activeNav.dataset.page : "dashboard", activeNav);
+  }
 })();
