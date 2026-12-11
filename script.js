@@ -1,4 +1,4 @@
- const API_BASE_URL = "https://otp-master-backend.onrender.com";
+ const API_BASE_URL = "https://otp-master-backend-1.onrender.com";
 
 const pageData = {
   dashboard: ["Dashboard", "Your account overview"],
