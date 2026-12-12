@@ -14,8 +14,8 @@
   <!-- Floating Toast Container -->
   <div id="toastContainer" class="toast-container"></div>
 
-  <!-- Cancel Confirmation Modal -->
-  <div id="cancelConfirmModal" class="modal-backdrop hidden" onclick="closeCancelModal(event)">
+  <!-- Cancel Number Confirmation Modal -->
+  <div id="cancelConfirmModal" class="modal-backdrop hidden" onclick="closeCancelModal()">
     <div class="modal-card" onclick="event.stopPropagation()">
       <div class="modal-warn-circle">!</div>
       <h3 class="modal-title">Cancel Number?</h3>
@@ -24,6 +24,105 @@
         <button type="button" class="modal-btn-no" onclick="closeCancelModal()">No</button>
         <button type="button" id="cancelConfirmYesBtn" class="modal-btn-yes" onclick="confirmCancelOrder()">Yes</button>
       </div>
+    </div>
+  </div>
+
+  <!-- Bilingual Important Usage Terms Modal (Hindi + English) -->
+  <div id="termsModal" class="modal-backdrop hidden" onclick="closeTermsModal()">
+    <div class="modal-card terms-modal-card" onclick="event.stopPropagation()">
+      <div class="terms-header">
+        <div class="terms-shield-icon">⚠️</div>
+        <div>
+          <h3 class="terms-title">Important Usage Terms</h3>
+          <div class="terms-subtitle">कृपया रिचार्ज करने से पहले नियम पढ़ें</div>
+        </div>
+      </div>
+
+      <div class="terms-list">
+        <div class="term-rule">
+          <span class="term-num">1</span>
+          <div>
+            <strong>Non-Refundable Wallet Balance</strong>
+            <p>Added wallet balance cannot be withdrawn to bank/UPI. (वॉलेट में ऐड किया गया पैसा बैंक/UPI में वापस नहीं होगा।)</p>
+          </div>
+        </div>
+        <div class="term-rule">
+          <span class="term-num">2</span>
+          <div>
+            <strong>No Freshness Guarantee</strong>
+            <p>Virtual numbers are provided as-is; freshness is not guaranteed. (नंबर फ्रेश या नए होने की गारंटी नहीं है।)</p>
+          </div>
+        </div>
+        <div class="term-rule">
+          <span class="term-num">3</span>
+          <div>
+            <strong>OTP & Auto-Refund Policy</strong>
+            <p>Cancel before OTP arrives (after 2 mins) for instant wallet refund. (OTP न आने पर 2 मिनट बाद कैंसिल करने पर वॉलेट रिफंड मिलेगा।)</p>
+          </div>
+        </div>
+        <div class="term-rule">
+          <span class="term-num">4</span>
+          <div>
+            <strong>Legal Use Only</strong>
+            <p>Use numbers strictly for lawful verification purposes only. (इन नंबर्स का उपयोग केवल कानूनी कामों के लिए ही करें।)</p>
+          </div>
+        </div>
+        <div class="term-rule">
+          <span class="term-num">5</span>
+          <div>
+            <strong>Acceptance of Terms</strong>
+            <p>By continuing, you agree to all OTP MASTER policies. (आगे बढ़ने पर आप इन सभी शर्तों से सहमत माने जाएंगे।)</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="terms-actions">
+        <button type="button" class="terms-btn-cancel" onclick="closeTermsModal()">✕ Cancel & Go Back</button>
+        <button type="button" id="agreeTermsBtn" class="terms-btn-agree" onclick="agreeTermsAndGenerateQr()">✓ Agree & Continue</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Full-Screen Auto-Detect Payment QR Overlay (No UTR Input) -->
+  <div id="qrFullscreenModal" class="qr-fullscreen-overlay hidden">
+    <div class="qr-sheet-card">
+      <div class="qr-sheet-top">
+        <div>
+          <div class="qr-brand-mini">OTP MASTER • UPI PAY</div>
+          <div id="qrOrderIdText" class="qr-order-id">PAY000000</div>
+        </div>
+        <div id="qrAmountBadge" class="qr-amount-badge">₹20.00</div>
+      </div>
+
+      <div class="qr-timer-bar">
+        <span>⏱ Expires in <strong id="qrTimerText">05:00</strong></span>
+        <span class="qr-live-dot">● AUTO-DETECT</span>
+      </div>
+
+      <div id="qrImageWrap" class="qr-code-frame">
+        <div class="qr-loading-placeholder">Generating QR...</div>
+      </div>
+
+      <div id="qrAutoStatusBanner" class="qr-auto-status">
+        <span class="qr-spinner"></span>
+        <span id="qrAutoStatusText">Waiting for payment... Auto-detecting</span>
+      </div>
+
+      <a id="qrOpenUpiAppBtn" href="#" class="btn-upi-open hidden">
+        📲 OPEN UPI APP (GPAY / PHONEPE / PAYTM)
+      </a>
+
+      <div class="qr-how-to-pay">
+        <div class="htp-title">How to Pay</div>
+        <ol class="htp-steps">
+          <li>Scan this QR code using <strong>PhonePe, GPay, Paytm</strong> or any UPI app (or tap Open UPI App).</li>
+          <li>Pay the exact shown amount without changing the value.</li>
+          <li>Do not close or refresh this screen while payment is processing.</li>
+          <li>Your wallet balance will update <strong>automatically</strong> once payment is confirmed.</li>
+        </ol>
+      </div>
+
+      <button type="button" class="qr-cancel-btn" onclick="cancelQrPayment()">✕ Cancel Payment</button>
     </div>
   </div>
 
@@ -311,7 +410,7 @@
         </div>
       </section>
 
-      <!-- 2. BUY NUMBER / EMAIL VIEW (PART 2 UPGRADED) -->
+      <!-- 2. BUY NUMBER / EMAIL VIEW -->
       <section id="page-buy" class="page-view hidden">
         <div class="pill-switcher">
           <button type="button" id="buyModeNumbersBtn" class="pill-switch-btn active" onclick="setBuyMode('number')">Numbers</button>
@@ -386,9 +485,10 @@
         </div>
       </section>
 
-      <!-- 3. RECHARGE WALLET VIEW -->
+      <!-- 3. RECHARGE WALLET VIEW (PART 3 UPGRADED) -->
       <section id="page-recharge" class="page-view hidden">
-        <div class="section-card">
+        <!-- Method Selector Card -->
+        <div id="rechargeMethodView" class="section-card">
           <h2 class="page-heading">Fund Wallet</h2>
           <p class="page-subtext">Choose your preferred payment method</p>
 
@@ -404,7 +504,7 @@
               </div>
               <div class="pm-info">
                 <div class="pm-title">UPI (QR) Pay</div>
-                <div class="pm-sub">PhonePe • Paytm • GPay</div>
+                <div class="pm-sub">PhonePe • Paytm • GPay (Auto-Detect)</div>
               </div>
               <span class="pm-arrow">→</span>
             </button>
@@ -427,45 +527,119 @@
               <span class="pm-arrow">→</span>
             </button>
           </div>
+        </div>
 
-          <div id="upiRechargeFormWrap" class="upi-box hidden">
-            <div class="min-recharge-banner">⚠️ Minimum Recharge: ₹20</div>
-            <label class="amount-label" for="rechargeAmountInput">ENTER AMOUNT</label>
-            <div class="amount-input-row">
-              <span>₹</span>
-              <input type="number" id="rechargeAmountInput" value="20" min="20" step="1" />
-            </div>
-            <div class="quick-chips">
-              <button type="button" onclick="setRechargeAmount(20)">₹20</button>
-              <button type="button" onclick="setRechargeAmount(100)">₹100</button>
-              <button type="button" onclick="setRechargeAmount(500)">₹500</button>
-              <button type="button" onclick="setRechargeAmount(1000)">₹1000</button>
-            </div>
-            <button type="button" id="generateQrBtn" class="btn-emerald-full" onclick="createRechargeRequest()">
-              <span>⊞ GENERATE & PAY NOW</span>
+        <!-- UPI Amount Entry Card -->
+        <div id="upiRechargeFormWrap" class="section-card hidden">
+          <div class="upi-top-head">
+            <h2 class="page-heading">UPI (QR) Pay</h2>
+            <span class="auto-badge">⚡ AUTO-DETECT</span>
+          </div>
+          <div class="min-recharge-banner">⚠️ Minimum Recharge: ₹20</div>
+
+          <label class="amount-label" for="rechargeAmountInput">ENTER AMOUNT</label>
+          <div class="amount-input-row">
+            <span>₹</span>
+            <input type="number" id="rechargeAmountInput" value="100" min="20" step="1" />
+          </div>
+
+          <div class="quick-chips">
+            <button type="button" onclick="setRechargeAmount(100)">₹100</button>
+            <button type="button" onclick="setRechargeAmount(500)">₹500</button>
+            <button type="button" onclick="setRechargeAmount(1000)">₹1000</button>
+            <button type="button" onclick="setRechargeAmount(2000)">₹2000</button>
+          </div>
+
+          <button type="button" id="generateQrBtn" class="btn-emerald-full" onclick="openTermsModal()">
+            <span>⊞ GENERATE & PAY NOW</span>
+          </button>
+
+          <button type="button" class="btn-go-back" onclick="closeUpiForm()">
+            ← GO BACK
+          </button>
+
+          <div class="support-warning-box">
+            <div class="sw-title">⚠️ Money Debited but Balance Not Loaded?</div>
+            <div class="sw-sub">Do not submit twice. Contact support if delayed.</div>
+            <button type="button" class="btn-dark-full" onclick="showComingSoon('Contact Support')">
+              🎧 CONTACT SUPPORT <span class="coming-soon-pill">Coming Soon</span>
             </button>
-
-            <div id="qrResultBox" class="qr-result-box hidden"></div>
-
-            <div class="support-warning-box">
-              <div class="sw-title">⚠️ Money Debited but Balance Not Loaded?</div>
-              <div class="sw-sub">Do not submit twice. Contact support if delayed.</div>
-              <button type="button" class="btn-dark-full" onclick="showComingSoon('Contact Support')">
-                🎧 CONTACT SUPPORT <span class="coming-soon-pill">Coming Soon</span>
-              </button>
-            </div>
           </div>
         </div>
       </section>
 
-      <!-- 4. NUMBERS HISTORY VIEW -->
+      <!-- 4. NUMBERS HISTORY VIEW (PART 3 UPGRADED) -->
       <section id="page-orders" class="page-view hidden">
-        <div class="section-card">
+        <!-- 3 Sub-Tabs -->
+        <div class="history-subtabs">
+          <button type="button" id="subtab-numbers" class="subtab-btn active" onclick="setHistoryTab('numbers')">Numbers History</button>
+          <button type="button" id="subtab-today" class="subtab-btn" onclick="setHistoryTab('today')">Today Stats</button>
+          <button type="button" id="subtab-mail" class="subtab-btn" onclick="setHistoryTab('mail')">Mail History</button>
+        </div>
+
+        <!-- TAB 1: Numbers History Registry -->
+        <div id="historyTabNumbers" class="section-card">
+          <div class="date-filter-grid">
+            <div class="date-field">
+              <label for="histFromDate">FROM DATE</label>
+              <input type="date" id="histFromDate" />
+            </div>
+            <div class="date-field">
+              <label for="histToDate">TO DATE</label>
+              <input type="date" id="histToDate" />
+            </div>
+          </div>
+
+          <div class="filter-action-row">
+            <button type="button" class="btn-apply-filter" onclick="applyHistoryFilter()">🔍 APPLY FILTER</button>
+            <button type="button" class="btn-csv-blue" onclick="exportHistoryCsv()">⬇ CSV</button>
+          </div>
+
+          <div class="registry-toolbar">
+            <input type="text" id="histSearchInput" class="registry-search" placeholder="Search number, service, OTP..." oninput="renderHistoryRegistry()" />
+            <select id="histPageSize" class="tool-select" onchange="renderHistoryRegistry()">
+              <option value="25">25</option>
+              <option value="50" selected>50</option>
+              <option value="100">100</option>
+            </select>
+          </div>
+
+          <div class="registry-table-wrap">
+            <table class="registry-table">
+              <thead>
+                <tr>
+                  <th>REBUY</th>
+                  <th>NUMBER</th>
+                  <th>SERVER</th>
+                  <th>SERVICE</th>
+                  <th>AMOUNT</th>
+                  <th>DATE</th>
+                  <th>SMS TEXT CONTENT</th>
+                </tr>
+              </thead>
+              <tbody id="numbersRegistryBody">
+                <tr><td colspan="7" class="table-empty-cell">Loading numbers history...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- TAB 2: Today Stats -->
+        <div id="historyTabToday" class="section-card hidden">
           <div class="history-top-row">
-            <h2>Numbers History</h2>
+            <h2>📊 Today's Activity Summary</h2>
             <button type="button" class="mini-pill-btn" onclick="loadOrdersHistory()">↻ Refresh</button>
           </div>
-          <div id="ordersHistoryList" class="history-list"></div>
+          <div id="todayStatsContainer" class="today-stats-grid"></div>
+        </div>
+
+        <!-- TAB 3: Mail History -->
+        <div id="historyTabMail" class="section-card hidden">
+          <div class="history-top-row">
+            <h2>📧 Mail History</h2>
+            <button type="button" class="mini-pill-btn" onclick="loadOrdersHistory()">↻ Refresh</button>
+          </div>
+          <div id="mailHistoryList" class="history-list"></div>
         </div>
       </section>
 
