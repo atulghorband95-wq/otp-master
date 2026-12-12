@@ -18,8 +18,6 @@ let activeOrdersList = [];
 let knownReceivedOtpIds = new Set();
 let hasLoadedInitialOrders = false;
 let pendingCancelOrder = null;
-
-// Order -> Service ID mapping for 1-click REBUY
 let orderServiceMap = JSON.parse(localStorage.getItem("otp_master_order_svc_map") || "{}");
 
 // Auto Clicker State
@@ -28,6 +26,13 @@ let autoClickerTargetCount = 1;
 let autoClickerBoughtCount = 0;
 let autoClickerAttempts = 0;
 let autoClickerTimeout = null;
+
+// Part 3 State: History & Auto-Detect QR
+let allHistoryOrders = [];
+let currentHistoryTab = "numbers";
+let qrCountdownTimer = null;
+let qrAutoPollTimer = null;
+let qrActiveSession = null;
 
 // Timers
 let activePollTimer = null;
@@ -111,7 +116,7 @@ function showComingSoon(featureName) {
   showToast(`${featureName} — Coming Soon!`, "info");
 }
 
-// WEB AUDIO OTP NOTIFICATION SOUND
+// SOUND ALERT
 function playOtpSound() {
   if (!soundAlertEnabled) return;
   try {
@@ -133,7 +138,7 @@ function playOtpSound() {
       osc.stop(now + i * 0.14 + 0.26);
     });
   } catch {
-    // Browser autoplay policy may block until user interacts
+    // Ignore autoplay restriction
   }
 }
 
@@ -156,7 +161,7 @@ function toggleSoundAlert(isOn) {
   }
 }
 
-// THEME TOGGLE (Dark / Light)
+// THEME TOGGLE
 function initTheme() {
   const saved = localStorage.getItem("otp_master_theme") || "dark";
   applyTheme(saved);
@@ -178,7 +183,7 @@ function toggleTheme() {
   applyTheme(current === "dark" ? "light" : "dark");
 }
 
-// SIDEBAR CONTROLS
+// SIDEBAR
 function openSidebar() {
   document.getElementById("sidebarDrawer")?.classList.add("open");
   document.getElementById("sidebarBackdrop")?.classList.remove("hidden");
@@ -213,7 +218,7 @@ async function apiRequest(path, options = {}) {
   return data;
 }
 
-// AUTH FLOWS
+// AUTH
 function switchAuthTab(tab) {
   document.getElementById("tabLoginBtn")?.classList.toggle("active", tab === "login");
   document.getElementById("tabSignupBtn")?.classList.toggle("active", tab === "signup");
@@ -299,6 +304,7 @@ async function tryAdminMagicLink() {
 
 function handleLogout(silent = false) {
   stopAutoClicker();
+  stopQrMonitoring();
   authToken = "";
   currentUser = null;
   localStorage.removeItem("otp_master_token");
@@ -363,6 +369,7 @@ function navigateTo(pageId) {
     loadServicesCatalog();
     refreshActiveOrders(false);
   }
+  if (pageId === "recharge") closeUpiForm();
   if (pageId === "orders") loadOrdersHistory();
   if (pageId === "transactions") loadWalletData();
   if (pageId === "updates") loadUpdatesPage();
@@ -379,7 +386,7 @@ async function enterAppShell() {
   startCountdownTicker();
 }
 
-// DASHBOARD DATA
+// DASHBOARD
 async function loadDashboardData() {
   try {
     const [dashRes, walletRes, ordersRes] = await Promise.all([
@@ -412,7 +419,7 @@ async function loadDashboardData() {
   }
 }
 
-// SERVICES, FAVORITES & SEARCH
+// SERVICES & BUY FLOW
 async function loadServicesCatalog() {
   try {
     const res = await apiRequest("/api/services");
@@ -538,7 +545,6 @@ function renderServiceCatalog() {
     filtered = filtered.filter((s) => String(s.service || "").toLowerCase().includes(query));
   }
 
-  // Sort favorites first, then selected item, then hot services
   const sorted = [...filtered].sort((a, b) => {
     const aFav = favoriteServiceIds.has(String(a.id)) ? 1 : 0;
     const bFav = favoriteServiceIds.has(String(b.id)) ? 1 : 0;
@@ -553,7 +559,6 @@ function renderServiceCatalog() {
 
   const displayList = sorted.slice(0, 80);
 
-  // Update Buy button state & label
   const selectedItem = sourceList.find((s) => String(s.id) === String(selectedServiceId));
   if (buyBtn) {
     buyBtn.disabled = !selectedItem;
@@ -611,13 +616,11 @@ function saveOrderServiceMapping(orderId, serviceId, orderType) {
   if (!orderId || !serviceId) return;
   orderServiceMap[String(orderId)] = { service_id: String(serviceId), order_type: orderType };
   const keys = Object.keys(orderServiceMap);
-  if (keys.length > 100) {
-    delete orderServiceMap[keys[0]];
-  }
+  if (keys.length > 100) delete orderServiceMap[keys[0]];
   localStorage.setItem("otp_master_order_svc_map", JSON.stringify(orderServiceMap));
 }
 
-async function buyByServiceId(orderType, serviceId, silentError = false) {
+async function buyByServiceId(orderType, serviceId) {
   const res = await apiRequest("/api/orders/buy", {
     method: "POST",
     body: JSON.stringify({
@@ -651,7 +654,7 @@ async function executeSelectedPurchase() {
   }
 }
 
-// AUTO CLICKER ENGINE
+// AUTO CLICKER
 function updateAutoClickerTarget() {
   const select = document.getElementById("autoClickerTarget");
   autoClickerTargetCount = Math.max(1, Number(select?.value || 1));
@@ -706,7 +709,7 @@ async function runAutoClickerCycle() {
   );
 
   try {
-    await buyByServiceId(buyMode, selectedServiceId, true);
+    await buyByServiceId(buyMode, selectedServiceId);
     autoClickerBoughtCount += 1;
 
     if (autoClickerBoughtCount >= autoClickerTargetCount) {
@@ -729,7 +732,7 @@ async function runAutoClickerCycle() {
   }
 }
 
-// ACTIVE ORDERS, REBUY, SMS CHECK & 2-MIN CANCEL LOCK
+// ACTIVE ORDERS
 async function refreshActiveOrders(manual = false) {
   try {
     const res = await apiRequest("/api/orders?status=active");
@@ -747,7 +750,6 @@ async function refreshActiveOrders(manual = false) {
         (o.status === "received" && Date.now() - new Date(o.created_at).getTime() < 20 * 60 * 1000)
     );
 
-    // Detect newly received OTPs for Sound Alert
     let newlyReceivedOtp = false;
     for (const ord of currentActive) {
       if (ord.otp_code) {
@@ -891,7 +893,8 @@ async function checkSingleOrderSms(orderId) {
 }
 
 async function rebuyOrder(orderId) {
-  const ord = activeOrdersList.find((o) => String(o.id) === String(orderId));
+  const ord = activeOrdersList.find((o) => String(o.id) === String(orderId)) ||
+              allHistoryOrders.find((o) => String(o.id) === String(orderId));
   if (!ord) return;
 
   const mapped = orderServiceMap[String(orderId)];
@@ -905,12 +908,14 @@ async function rebuyOrder(orderId) {
   }
 
   if (!targetServiceId) {
-    showToast("Service dubara list se select karke BUY karein", "error");
+    showToast("Service dubara Buy page se select karein", "error");
+    navigateTo("buy");
     return;
   }
 
   try {
     await buyByServiceId(targetType, targetServiceId);
+    navigateTo("buy");
   } catch (err) {
     showToast(err.message, "error");
   }
@@ -926,7 +931,7 @@ function copyAllActiveNumbers() {
   showToast(`Copied ${activeOrdersList.length} number(s)`);
 }
 
-// CANCEL MODAL & 2-MINUTE LOCK
+// CANCEL MODAL & 2-MIN LOCK
 function openCancelModal(orderId) {
   const ord = activeOrdersList.find((o) => String(o.id) === String(orderId));
   if (!ord) return;
@@ -947,7 +952,6 @@ async function confirmCancelOrder() {
   if (!pendingCancelOrder) return;
   const ord = pendingCancelOrder;
 
-  // 2-Minute (120 seconds) cancel lock check
   const createdMs = new Date(ord.created_at).getTime();
   const elapsedSec = Math.floor((Date.now() - createdMs) / 1000);
   const remainingSec = 120 - elapsedSec;
@@ -997,9 +1001,17 @@ function copyText(text) {
   showToast(`Copied: ${text}`);
 }
 
-// RECHARGE FLOW
+// ==========================================
+// PART 3: RECHARGE, TERMS MODAL & AUTO-DETECT QR
+// ==========================================
 function openUpiForm() {
+  document.getElementById("rechargeMethodView")?.classList.add("hidden");
   document.getElementById("upiRechargeFormWrap")?.classList.remove("hidden");
+}
+
+function closeUpiForm() {
+  document.getElementById("upiRechargeFormWrap")?.classList.add("hidden");
+  document.getElementById("rechargeMethodView")?.classList.remove("hidden");
 }
 
 function setRechargeAmount(amt) {
@@ -1007,70 +1019,394 @@ function setRechargeAmount(amt) {
   if (input) input.value = amt;
 }
 
-async function createRechargeRequest() {
+function openTermsModal() {
   const amount = Number(document.getElementById("rechargeAmountInput")?.value || 0);
-  if (amount < 20) {
+  if (!Number.isFinite(amount) || amount < 20) {
     showToast("Minimum recharge amount is ₹20", "error");
     return;
   }
-  const btn = document.getElementById("generateQrBtn");
-  btn.disabled = true;
+  document.getElementById("termsModal")?.classList.remove("hidden");
+}
+
+function closeTermsModal() {
+  document.getElementById("termsModal")?.classList.add("hidden");
+}
+
+async function agreeTermsAndGenerateQr() {
+  const amount = Number(document.getElementById("rechargeAmountInput")?.value || 0);
+  if (!Number.isFinite(amount) || amount < 20) {
+    closeTermsModal();
+    showToast("Minimum recharge amount is ₹20", "error");
+    return;
+  }
+
+  const agreeBtn = document.getElementById("agreeTermsBtn");
+  if (agreeBtn) {
+    agreeBtn.disabled = true;
+    agreeBtn.textContent = "Generating QR...";
+  }
+
   try {
+    const baselineBalance = walletBalance;
     const res = await apiRequest("/api/recharge/create", {
       method: "POST",
       body: JSON.stringify({ amount }),
     });
-    const qrBox = document.getElementById("qrResultBox");
-    if (qrBox) {
-      const upiUrl = res.upi_url || res.upiLink || "";
-      const qrImg = res.qr_url || (upiUrl ? `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(upiUrl)}` : "");
-      qrBox.classList.remove("hidden");
-      qrBox.innerHTML = `
-        <div style="font-weight:800;margin-bottom:8px;">Pay ₹${amount.toFixed(2)} via UPI</div>
-        ${qrImg ? `<img src="${qrImg}" alt="UPI QR" style="width:200px;height:200px;border-radius:10px;margin:0 auto 10px;display:block;" />` : ""}
-        <div style="font-size:0.8rem;color:#475569;">Ref: ${escapeHtml(res.reference_id || res.recharge?.id || "Generated")}</div>
-      `;
-    }
-    showToast("UPI QR Generated!");
+
+    closeTermsModal();
+    openQrFullscreen(res, amount, baselineBalance);
   } catch (err) {
     showToast(err.message, "error");
   } finally {
-    btn.disabled = false;
+    if (agreeBtn) {
+      agreeBtn.disabled = false;
+      agreeBtn.textContent = "✓ Agree & Continue";
+    }
   }
 }
 
-// HISTORY, UPDATES & PROFILE
+function openQrFullscreen(res, amount, baselineBalance) {
+  stopQrMonitoring();
+
+  const orderId = res.reference_id || res.recharge?.reference_id || res.recharge?.id || `PAY${Date.now()}`;
+  const upiUrl = res.upi_url || res.upiLink || res.payment_url || "";
+  const qrImg =
+    res.qr_url ||
+    res.qrCode ||
+    (upiUrl
+      ? `https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(upiUrl)}`
+      : "");
+
+  document.getElementById("qrOrderIdText").textContent = String(orderId).toUpperCase();
+  document.getElementById("qrAmountBadge").textContent = `₹${Number(amount).toFixed(2)}`;
+  document.getElementById("qrAutoStatusText").textContent = "Waiting for payment... Auto-detecting";
+
+  const qrWrap = document.getElementById("qrImageWrap");
+  if (qrWrap) {
+    qrWrap.innerHTML = qrImg
+      ? `<img src="${qrImg}" alt="Scan UPI QR to Pay" />`
+      : `<div class="qr-loading-placeholder">UPI QR unavailable. Check UPI ID settings on backend.</div>`;
+  }
+
+  const upiBtn = document.getElementById("qrOpenUpiAppBtn");
+  if (upiBtn) {
+    if (upiUrl) {
+      upiBtn.href = upiUrl;
+      upiBtn.classList.remove("hidden");
+    } else {
+      upiBtn.classList.add("hidden");
+    }
+  }
+
+  document.getElementById("qrFullscreenModal")?.classList.remove("hidden");
+
+  qrActiveSession = {
+    rechargeId: res.recharge?.id || res.id || null,
+    orderId,
+    amount: Number(amount),
+    baselineBalance: Number(baselineBalance),
+    expiresAt: Date.now() + 5 * 60 * 1000,
+  };
+
+  // 5-Minute Countdown
+  updateQrCountdownUI();
+  qrCountdownTimer = setInterval(() => {
+    if (!qrActiveSession) return;
+    const leftSec = Math.max(0, Math.floor((qrActiveSession.expiresAt - Date.now()) / 1000));
+    updateQrCountdownUI();
+    if (leftSec <= 0) {
+      stopQrMonitoring();
+      document.getElementById("qrFullscreenModal")?.classList.add("hidden");
+      showToast("QR expired. Please generate a new QR.", "error");
+    }
+  }, 1000);
+
+  // Auto-Detect Payment Polling (Every 4 Seconds — No UTR needed)
+  qrAutoPollTimer = setInterval(pollQrPaymentStatus, 4000);
+}
+
+function updateQrCountdownUI() {
+  if (!qrActiveSession) return;
+  const leftSec = Math.max(0, Math.floor((qrActiveSession.expiresAt - Date.now()) / 1000));
+  const m = String(Math.floor(leftSec / 60)).padStart(2, "0");
+  const s = String(leftSec % 60).padStart(2, "0");
+  const el = document.getElementById("qrTimerText");
+  if (el) el.textContent = `${m}:${s}`;
+}
+
+async function pollQrPaymentStatus() {
+  if (!qrActiveSession) return;
+  try {
+    // 1. Check recharge-specific status if endpoint exists
+    if (qrActiveSession.rechargeId) {
+      const statusRes = await fetch(
+        `${API_BASE_URL}/api/recharge/status/${encodeURIComponent(qrActiveSession.rechargeId)}`,
+        { headers: { Authorization: `Bearer ${authToken}` } }
+      )
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null);
+
+      const st = String(statusRes?.status || statusRes?.recharge?.status || "").toLowerCase();
+      if (st === "approved" || st === "completed" || st === "paid" || st === "success") {
+        await completeAutoDetectedPayment();
+        return;
+      }
+      if (st === "rejected" || st === "failed") {
+        stopQrMonitoring();
+        document.getElementById("qrFullscreenModal")?.classList.add("hidden");
+        showToast("Payment was declined/cancelled.", "error");
+        return;
+      }
+    }
+
+    // 2. Live Wallet Balance Auto-Detect Check
+    const walletRes = await apiRequest("/api/wallet");
+    const latestBalance = Number(walletRes.wallet?.balance ?? walletBalance);
+    if (latestBalance >= qrActiveSession.baselineBalance + qrActiveSession.amount - 0.01) {
+      updateBalanceUI(latestBalance);
+      await completeAutoDetectedPayment();
+    }
+  } catch {
+    // Keep polling silently until paid or expired
+  }
+}
+
+async function completeAutoDetectedPayment() {
+  const paidAmt = qrActiveSession?.amount || 0;
+  stopQrMonitoring();
+  const statusText = document.getElementById("qrAutoStatusText");
+  if (statusText) statusText.textContent = `✓ Payment Confirmed! ₹${paidAmt.toFixed(2)} Added`;
+  playOtpSound();
+  showToast(`Payment Received! ₹${paidAmt.toFixed(2)} added to wallet`);
+  await loadDashboardData();
+
+  setTimeout(() => {
+    document.getElementById("qrFullscreenModal")?.classList.add("hidden");
+    closeUpiForm();
+    navigateTo("dashboard");
+  }, 1500);
+}
+
+function stopQrMonitoring() {
+  if (qrCountdownTimer) {
+    clearInterval(qrCountdownTimer);
+    qrCountdownTimer = null;
+  }
+  if (qrAutoPollTimer) {
+    clearInterval(qrAutoPollTimer);
+    qrAutoPollTimer = null;
+  }
+  qrActiveSession = null;
+}
+
+function cancelQrPayment() {
+  stopQrMonitoring();
+  document.getElementById("qrFullscreenModal")?.classList.add("hidden");
+  showToast("Payment cancelled", "info");
+}
+
+// ==========================================
+// PART 3: NUMBERS HISTORY, DATE FILTER, CSV & TODAY STATS
+// ==========================================
+function setHistoryTab(tab) {
+  currentHistoryTab = tab;
+  ["numbers", "today", "mail"].forEach((t) => {
+    document.getElementById(`subtab-${t}`)?.classList.toggle("active", t === tab);
+  });
+  document.getElementById("historyTabNumbers")?.classList.toggle("hidden", tab !== "numbers");
+  document.getElementById("historyTabToday")?.classList.toggle("hidden", tab !== "today");
+  document.getElementById("historyTabMail")?.classList.toggle("hidden", tab !== "mail");
+}
+
 async function loadOrdersHistory() {
-  const container = document.getElementById("ordersHistoryList");
-  if (!container) return;
   try {
     const res = await apiRequest("/api/orders");
-    const orders = res.orders || [];
-    if (orders.length === 0) {
-      container.innerHTML = `<div class="empty-sub">No numbers purchased yet.</div>`;
-      return;
-    }
-    container.innerHTML = orders
-      .map(
-        (o) => `
-        <div class="history-card-item">
-          <div style="display:flex;justify-content:space-between;font-weight:700;">
-            <span>${escapeHtml(o.service_name)}</span>
-            <span style="color:var(--emerald);">₹${Number(o.price).toFixed(2)}</span>
-          </div>
-          <div style="margin-top:4px;font-weight:800;">${escapeHtml(o.assigned_value)}</div>
-          <div style="margin-top:4px;color:var(--text-secondary);">
-            Status: <strong>${escapeHtml(o.status)}</strong> ${o.otp_code ? `| OTP: <strong style="color:var(--emerald);">${escapeHtml(o.otp_code)}</strong>` : ""}
-          </div>
-        </div>
-      `
-      )
-      .join("");
+    allHistoryOrders = res.orders || [];
+    renderHistoryRegistry();
+    renderTodayStats();
+    renderMailHistory();
   } catch (err) {
-    container.innerHTML = `<div class="empty-sub">${escapeHtml(err.message)}</div>`;
+    const body = document.getElementById("numbersRegistryBody");
+    if (body) body.innerHTML = `<tr><td colspan="7" class="table-empty-cell">${escapeHtml(err.message)}</td></tr>`;
   }
 }
 
+function getFilteredNumberOrders() {
+  const fromVal = document.getElementById("histFromDate")?.value || "";
+  const toVal = document.getElementById("histToDate")?.value || "";
+  const q = (document.getElementById("histSearchInput")?.value || "").trim().toLowerCase();
+
+  return allHistoryOrders.filter((o) => {
+    if (o.order_type === "email") return false;
+
+    const createdDate = new Date(o.created_at);
+    if (fromVal) {
+      const fromStart = new Date(`${fromVal}T00:00:00`);
+      if (createdDate < fromStart) return false;
+    }
+    if (toVal) {
+      const toEnd = new Date(`${toVal}T23:59:59`);
+      if (createdDate > toEnd) return false;
+    }
+
+    if (q) {
+      const hay = `${o.assigned_value || ""} ${o.service_name || ""} ${o.otp_code || ""} ${o.sms_text || ""} ${o.status || ""}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+
+    return true;
+  });
+}
+
+function applyHistoryFilter() {
+  renderHistoryRegistry();
+  showToast("Filter applied");
+}
+
+function renderHistoryRegistry() {
+  const tbody = document.getElementById("numbersRegistryBody");
+  if (!tbody) return;
+
+  const limit = Number(document.getElementById("histPageSize")?.value || 50);
+  const rows = getFilteredNumberOrders().slice(0, limit);
+
+  if (rows.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="7" class="table-empty-cell">No matching records found.</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = rows
+    .map((o) => {
+      const { cleanName, tag } = parseServerTag(o.service_name);
+      const dt = new Date(o.created_at);
+      const dateStr = `${dt.toLocaleDateString("en-IN", { day: "2-digit", month: "short" })} ${dt.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}`;
+      const smsContent = o.sms_text
+        ? o.sms_text
+        : o.otp_code
+          ? `OTP: ${o.otp_code}`
+          : `<span class="status-pill-mini ${escapeHtml(o.status)}">${escapeHtml(o.status)}</span>`;
+
+      return `
+        <tr>
+          <td>
+            <button type="button" class="table-rebuy-btn" onclick="rebuyOrder('${escapeHtml(o.id)}')">↻ REBUY</button>
+          </td>
+          <td style="font-weight:800;white-space:nowrap;cursor:pointer;" onclick="copyText('${escapeHtml(o.assigned_value)}')">
+            ${escapeHtml(o.assigned_value)}
+          </td>
+          <td><span class="server-chip">🖥️ ${escapeHtml(tag)}</span></td>
+          <td style="font-weight:700;">${escapeHtml(cleanName)}</td>
+          <td style="color:var(--emerald);font-weight:800;">₹${Number(o.price).toFixed(2)}</td>
+          <td style="white-space:nowrap;color:var(--text-secondary);">${escapeHtml(dateStr)}</td>
+          <td style="max-width:210px;word-break:break-word;">${o.sms_text || o.otp_code ? escapeHtml(smsContent) : smsContent}</td>
+        </tr>
+      `;
+    })
+    .join("");
+}
+
+function exportHistoryCsv() {
+  const rows = getFilteredNumberOrders();
+  if (rows.length === 0) {
+    showToast("No records available to export", "info");
+    return;
+  }
+
+  const headers = ["Number", "Server", "Service", "Amount (INR)", "Status", "OTP Code", "SMS Text", "Date"];
+  const csvLines = [headers.join(",")];
+
+  for (const o of rows) {
+    const { cleanName, tag } = parseServerTag(o.service_name);
+    const cols = [
+      o.assigned_value || "",
+      tag,
+      cleanName,
+      Number(o.price || 0).toFixed(2),
+      o.status || "",
+      o.otp_code || "",
+      o.sms_text || "",
+      new Date(o.created_at).toISOString(),
+    ].map((val) => `"${String(val).replace(/"/g, '""')}"`);
+    csvLines.push(cols.join(","));
+  }
+
+  const blob = new Blob([csvLines.join("\n")], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `otp-master-history-${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+  showToast(`Exported ${rows.length} record(s) to CSV`);
+}
+
+function renderTodayStats() {
+  const container = document.getElementById("todayStatsContainer");
+  if (!container) return;
+
+  const todayKey = new Date().toDateString();
+  const todayOrders = allHistoryOrders.filter(
+    (o) => new Date(o.created_at).toDateString() === todayKey
+  );
+
+  const total = todayOrders.length;
+  const received = todayOrders.filter((o) => o.status === "received" || o.otp_code).length;
+  const cancelled = todayOrders.filter((o) => o.status === "cancelled").length;
+  const spent = todayOrders
+    .filter((o) => o.status !== "cancelled")
+    .reduce((sum, o) => sum + Number(o.price || 0), 0);
+
+  container.innerHTML = `
+    <div class="today-stat-box">
+      <div class="ts-lbl">Total Bought Today</div>
+      <div class="ts-val">${total}</div>
+    </div>
+    <div class="today-stat-box">
+      <div class="ts-lbl">OTPs Received</div>
+      <div class="ts-val" style="color:var(--emerald);">${received}</div>
+    </div>
+    <div class="today-stat-box">
+      <div class="ts-lbl">Cancelled / Refunded</div>
+      <div class="ts-val" style="color:#ef4444;">${cancelled}</div>
+    </div>
+    <div class="today-stat-box">
+      <div class="ts-lbl">Net Spent Today</div>
+      <div class="ts-val">₹${spent.toFixed(2)}</div>
+    </div>
+  `;
+}
+
+function renderMailHistory() {
+  const container = document.getElementById("mailHistoryList");
+  if (!container) return;
+
+  const mailOrders = allHistoryOrders.filter((o) => o.order_type === "email");
+  if (mailOrders.length === 0) {
+    container.innerHTML = `<div class="empty-box-state"><div class="empty-sub">No virtual email orders yet.</div></div>`;
+    return;
+  }
+
+  container.innerHTML = mailOrders
+    .map(
+      (o) => `
+      <div class="history-card-item">
+        <div style="display:flex;justify-content:space-between;font-weight:700;">
+          <span>${escapeHtml(o.service_name)}</span>
+          <span style="color:var(--emerald);">₹${Number(o.price).toFixed(2)}</span>
+        </div>
+        <div style="margin-top:4px;font-weight:800;">${escapeHtml(o.assigned_value)}</div>
+        <div style="margin-top:4px;font-size:0.75rem;color:var(--text-secondary);">
+          ${new Date(o.created_at).toLocaleString()} • ${escapeHtml(o.status)}
+        </div>
+      </div>
+    `
+    )
+    .join("");
+}
+
+// TRANSACTIONS, UPDATES, PROFILE & ADMIN
 async function loadWalletData() {
   const container = document.getElementById("transactionsHistoryList");
   if (!container) return;
@@ -1145,18 +1481,42 @@ async function saveProfileName() {
 
 async function loadAdminPanel() {
   const balEl = document.getElementById("adminProviderBalances");
+  const recEl = document.getElementById("adminPendingRecharges");
   const ordEl = document.getElementById("adminRecentOrders");
   if (!balEl || !ordEl) return;
   try {
-    const [balRes, ovRes] = await Promise.all([
+    const [balRes, ovRes, recRes] = await Promise.all([
       apiRequest("/api/admin/provider-balance").catch(() => ({ providers: [] })),
       apiRequest("/api/admin/overview"),
+      apiRequest("/api/admin/recharges").catch(() => ({ recharges: [] })),
     ]);
+
     balEl.innerHTML =
       `<h3 style="margin-bottom:8px;">Connected Supplier Balances</h3>` +
       (balRes.providers || [])
         .map((p) => `<div class="history-card-item"><strong>[${escapeHtml(p.tag)}] ${escapeHtml(p.name)}</strong>: ${escapeHtml(JSON.stringify(p.balance ?? p.raw ?? p.error))}</div>`)
         .join("");
+
+    if (recEl) {
+      const pending = (recRes.recharges || []).filter((r) => r.status === "pending");
+      recEl.innerHTML =
+        `<h3 style="margin-bottom:8px;">Pending QR Recharges (${pending.length})</h3>` +
+        (pending.length === 0
+          ? `<div class="empty-sub">No pending QR recharges.</div>`
+          : pending
+              .map(
+                (r) => `
+                <div class="history-card-item">
+                  <div><strong>₹${Number(r.amount).toFixed(2)}</strong> • Ref: ${escapeHtml(r.reference_id || r.id)}</div>
+                  <div class="admin-action-row">
+                    <button type="button" class="btn-rebuy-green" onclick="adminHandleRecharge('${escapeHtml(r.id)}', 'approve')">✓ Approve</button>
+                    <button type="button" class="btn-cancel-red" onclick="adminHandleRecharge('${escapeHtml(r.id)}', 'reject')">✕ Reject</button>
+                  </div>
+                </div>
+              `
+              )
+              .join(""));
+    }
 
     ordEl.innerHTML =
       `<h3 style="margin-bottom:8px;">Recent Platform Orders (${(ovRes.recent_orders || []).length})</h3>` +
@@ -1164,6 +1524,16 @@ async function loadAdminPanel() {
         .slice(0, 15)
         .map((o) => `<div class="history-card-item"><strong>${escapeHtml(o.service_name)}</strong> • ${escapeHtml(o.assigned_value)} • ${escapeHtml(o.status)} ${o.otp_code ? `(${escapeHtml(o.otp_code)})` : ""}</div>`)
         .join("");
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+}
+
+async function adminHandleRecharge(rechargeId, action) {
+  try {
+    await apiRequest(`/api/admin/recharges/${rechargeId}/${action}`, { method: "POST" });
+    showToast(`Recharge ${action}d!`);
+    loadAdminPanel();
   } catch (err) {
     showToast(err.message, "error");
   }
