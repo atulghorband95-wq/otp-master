@@ -1,125 +1,519 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="theme-color" content="#0b0f14">
-  <title>OTP MASTER | Dashboard</title>
-
-  <link rel="stylesheet" href="./style.css">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>OTP MASTER — Instant Virtual Numbers & Online SMS Verification</title>
+  <meta name="description" content="Get instant virtual phone numbers for WhatsApp, Telegram, Gmail, Instagram and 2900+ apps with fast auto-OTP delivery." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
 </head>
-
 <body>
-<div class="app">
+  <!-- Floating Toast Container -->
+  <div id="toastContainer" class="toast-container"></div>
 
-  <aside class="sidebar" id="sidebar">
-
-    <div class="brand">
-      <div class="brand-icon">O</div>
-      <div>
-        <h2>OTP MASTER</h2>
-        <small>SMS PLATFORM</small>
-      </div>
-      <button class="close-menu" onclick="closeMenu()">×</button>
-    </div>
-
-    <div class="menu-label">MAIN MENU</div>
-
-    <nav>
-      <a href="#" class="nav-link active" data-page="dashboard">
-        <span>▦</span> Dashboard
-      </a>
-      <a href="#" class="nav-link" data-page="numbers">
-        <span>▣</span> Buy Numbers
-      </a>
-      <a href="#" class="nav-link" data-page="emails">
-        <span>✉</span> Buy Emails
-      </a>
-
-      <div class="menu-label">ACCOUNT</div>
-
-      <a href="#" class="nav-link" data-page="wallet">
-        <span>＋</span> + Recharge
-      </a>
-      <a href="#" class="nav-link" data-page="wallet" data-scroll="tx">
-        <span>◷</span> Transaction History
-      </a>
-      <a href="#" class="nav-link" data-page="history">
-        <span>▤</span> Numbers History
-      </a>
-      <a href="#" class="nav-link" data-page="mailhistory">
-        <span>✉</span> Mail History
-      </a>
-
-      <div class="menu-label">TOOLS</div>
-
-      <a href="#" class="nav-link" data-page="sms">
-        <span>⌕</span> SMS Checker
-      </a>
-      <a href="#" class="nav-link" data-page="updates">
-        <span>◉</span> Latest Updates
-      </a>
-      <a href="#" class="nav-link" data-page="support">
-        <span>◌</span> Support
-      </a>
-
-      <div class="menu-label">PREFERENCES</div>
-
-      <a href="#" class="nav-link" data-page="profile">
-        <span>♙</span> My Profile
-      </a>
-      <a href="#" class="nav-link" data-page="settings">
-        <span>⚙</span> Settings
-      </a>
-      <a href="#" class="nav-link" id="nav-admin" data-page="admin">
-        <span>★</span> Admin Panel
-      </a>
-      <a href="#" class="nav-link" id="nav-logout" onclick="handleLogout(event)" style="color:#ef4444;">
-        <span>⏻</span> Logout
-      </a>
-    </nav>
-
-    <div class="sidebar-bottom">
-      <div class="help-card">
-        <div class="help-icon">?</div>
-        <b>Need help?</b>
-        <p>Our support team is here for you.</p>
-        <button onclick="showPage('support')">Get Support →</button>
-      </div>
-      <small class="version">OTP MASTER v1.0.0</small>
-    </div>
-
-  </aside>
-
-  <div class="overlay" id="overlay" onclick="closeMenu()"></div>
-
-  <main class="main">
-
-    <header class="topbar">
-      <div class="top-left">
-        <button class="menu-btn" onclick="toggleMenu()">☰</button>
-        <div>
-          <h3 id="page-title">Dashboard</h3>
-          <small id="page-subtitle">Your account overview</small>
+  <!-- AUTH VIEW (Login / Register) -->
+  <div id="authScreen" class="auth-screen">
+    <div class="auth-card">
+      <div class="auth-logo-wrap">
+        <div class="brand-icon-box">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+            <path d="m9 12 2 2 4-4"/>
+          </svg>
         </div>
+        <span class="auth-brand-text">OTP <span>MASTER</span></span>
       </div>
 
-      <div class="top-actions">
-        <button id="header-wallet-pill" onclick="showPage('wallet')" style="display:flex;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;background:rgba(34,197,94,0.14);border:1px solid rgba(34,197,94,0.35);color:#22c55e;font-weight:700;font-size:13px;cursor:pointer;">
-          <span>₹</span><span id="header-balance">0.00</span>
+      <div class="auth-tabs">
+        <button type="button" id="tabLoginBtn" class="auth-tab active" onclick="switchAuthTab('login')">Login</button>
+        <button type="button" id="tabSignupBtn" class="auth-tab" onclick="switchAuthTab('signup')">Register</button>
+      </div>
+
+      <!-- Login Form -->
+      <form id="loginForm" class="auth-form" onsubmit="handleLogin(event)">
+        <div class="input-group">
+          <label for="loginEmail">Email Address</label>
+          <input type="email" id="loginEmail" placeholder="you@example.com" required />
+        </div>
+        <div class="input-group">
+          <label for="loginPassword">Password</label>
+          <input type="password" id="loginPassword" placeholder="Enter your password" required />
+        </div>
+        <button type="submit" id="loginSubmitBtn" class="btn-emerald-full">
+          <span>⚡ LOGIN TO DASHBOARD</span>
         </button>
-        <button class="icon-btn" onclick="showPage('updates')">♧</button>
-        <div class="user-avatar" id="header-avatar">U</div>
+      </form>
+
+      <!-- Signup Form -->
+      <form id="signupForm" class="auth-form hidden" onsubmit="handleSignup(event)">
+        <div class="input-group">
+          <label for="signupName">Full Name</label>
+          <input type="text" id="signupName" placeholder="Enter your name" required />
+        </div>
+        <div class="input-group">
+          <label for="signupEmail">Email Address</label>
+          <input type="email" id="signupEmail" placeholder="you@example.com" required />
+        </div>
+        <div class="input-group">
+          <label for="signupPassword">Password (min 6 chars)</label>
+          <input type="password" id="signupPassword" placeholder="Create password" minlength="6" required />
+        </div>
+        <button type="submit" id="signupSubmitBtn" class="btn-emerald-full">
+          <span>✨ CREATE FREE ACCOUNT</span>
+        </button>
+      </form>
+
+      <p class="auth-footer-note">© 2026 OTP MASTER ⭐ Instant SMS Verification</p>
+    </div>
+  </div>
+
+  <!-- MAIN APP SHELL -->
+  <div id="appShell" class="app-shell hidden">
+    <!-- Top Sticky Header -->
+    <header class="top-header">
+      <button type="button" class="icon-btn-square" aria-label="Open Menu" onclick="openSidebar()">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+          <line x1="4" y1="7" x2="20" y2="7" />
+          <line x1="4" y1="12" x2="20" y2="12" />
+          <line x1="4" y1="17" x2="20" y2="17" />
+        </svg>
+      </button>
+
+      <div class="header-right-actions">
+        <!-- Green Balance Pill -->
+        <button type="button" class="balance-pill" onclick="navigateTo('recharge')" title="Add Funds">
+          <span class="rupee-circle">₹</span>
+          <span id="headerBalanceText">0.00</span>
+        </button>
+
+        <!-- Support Headset Button (Coming Soon) -->
+        <button type="button" class="icon-btn-circle" aria-label="Contact Support" onclick="showComingSoon('Contact Support')">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+          </svg>
+        </button>
+
+        <!-- Theme Toggle Button -->
+        <button type="button" id="themeToggleBtn" class="icon-btn-circle" aria-label="Toggle Theme" onclick="toggleTheme()">
+          <svg id="themeIconMoon" width="17" height="17" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+          </svg>
+          <svg id="themeIconSun" class="hidden" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+            <circle cx="12" cy="12" r="5" />
+            <line x1="12" y1="1" x2="12" y2="3" />
+            <line x1="12" y1="21" x2="12" y2="23" />
+            <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" />
+            <line x1="18.36" y1="18.36" x2="19.78" y2="19.78" />
+            <line x1="1" y1="12" x2="3" y2="12" />
+            <line x1="21" y1="12" x2="23" y2="12" />
+            <line x1="4.22" y1="19.78" x2="5.64" y2="18.36" />
+            <line x1="18.36" y1="5.64" x2="19.78" y2="4.22" />
+          </svg>
+        </button>
+
+        <!-- Notification Bell -->
+        <button type="button" class="icon-btn-circle bell-btn" aria-label="Notifications" onclick="navigateTo('updates')">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+            <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+          </svg>
+          <span id="notifBadge" class="notif-badge">1</span>
+        </button>
       </div>
     </header>
 
-    <section class="content" id="content"></section>
+    <!-- Slide-Out Sidebar Overlay & White Drawer -->
+    <div id="sidebarBackdrop" class="sidebar-backdrop hidden" onclick="closeSidebar()"></div>
+    <aside id="sidebarDrawer" class="sidebar-drawer" aria-hidden="true">
+      <div class="sidebar-header">
+        <div class="sidebar-brand">
+          <div class="sidebar-logo-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+              <path d="m9 12 2 2 4-4"/>
+            </svg>
+          </div>
+          <span class="sidebar-brand-title">OTP <strong>MASTER</strong></span>
+        </div>
+        <button type="button" class="sidebar-close-btn" onclick="closeSidebar()" aria-label="Close Menu">✕</button>
+      </div>
 
-  </main>
-</div>
+      <nav class="sidebar-nav">
+        <button type="button" class="nav-item active" data-page="dashboard" onclick="navigateTo('dashboard')">
+          <span class="nav-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="7" height="7" rx="1.5" />
+              <rect x="14" y="3" width="7" height="7" rx="1.5" />
+              <rect x="14" y="14" width="7" height="7" rx="1.5" />
+              <rect x="3" y="14" width="7" height="7" rx="1.5" />
+            </svg>
+          </span>
+          <span class="nav-label">Dashboard</span>
+        </button>
 
-<script src="./script.js"></script>
+        <button type="button" class="nav-item" data-page="buy" onclick="navigateTo('buy')">
+          <span class="nav-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="5" y="2" width="14" height="20" rx="2" ry="2" />
+              <line x1="12" y1="18" x2="12.01" y2="18" />
+            </svg>
+          </span>
+          <span class="nav-label">Buy Number/Email</span>
+        </button>
+
+        <button type="button" class="nav-item" data-page="recharge" onclick="navigateTo('recharge')">
+          <span class="nav-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="10" />
+              <line x1="12" y1="8" x2="12" y2="16" />
+              <line x1="8" y1="12" x2="16" y2="12" />
+            </svg>
+          </span>
+          <span class="nav-label">+ Recharge</span>
+        </button>
+
+        <button type="button" class="nav-item" data-page="orders" onclick="navigateTo('orders')">
+          <span class="nav-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="10" />
+              <polyline points="12 6 12 12 16 14" />
+            </svg>
+          </span>
+          <span class="nav-label">Numbers History</span>
+        </button>
+
+        <button type="button" class="nav-item" data-page="transactions" onclick="navigateTo('transactions')">
+          <span class="nav-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+              <polyline points="14 2 14 8 20 8" />
+              <line x1="16" y1="13" x2="8" y2="13" />
+              <line x1="16" y1="17" x2="8" y2="17" />
+            </svg>
+          </span>
+          <span class="nav-label">Transaction History</span>
+        </button>
+
+        <button type="button" class="nav-item" onclick="showComingSoon('Telegram Support')">
+          <span class="nav-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="22" y1="2" x2="11" y2="13" />
+              <polygon points="22 2 15 22 11 13 2 9 22 2" />
+            </svg>
+          </span>
+          <span class="nav-label">Telegram Support</span>
+          <span class="coming-soon-pill">Coming Soon</span>
+        </button>
+
+        <button type="button" class="nav-item" onclick="showComingSoon('Telegram Channel')">
+          <span class="nav-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
+            </svg>
+          </span>
+          <span class="nav-label">Telegram Channel</span>
+          <span class="coming-soon-pill">Coming Soon</span>
+        </button>
+
+        <button type="button" class="nav-item" data-page="sms-format" onclick="navigateTo('sms-format')">
+          <span class="nav-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+              <polyline points="22 4 12 14.01 9 11.01" />
+            </svg>
+          </span>
+          <span class="nav-label">Check SMS Format</span>
+        </button>
+
+        <!-- Admin Panel Link (Shown only to Admin) -->
+        <button type="button" id="adminNavBtn" class="nav-item hidden" data-page="admin" onclick="navigateTo('admin')">
+          <span class="nav-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" />
+            </svg>
+          </span>
+          <span class="nav-label">Admin Control</span>
+        </button>
+      </nav>
+
+      <!-- Bottom User Card + Logout -->
+      <div class="sidebar-footer">
+        <button type="button" class="sidebar-profile-card" onclick="navigateTo('profile')">
+          <div id="sidebarAvatar" class="sidebar-avatar">AG</div>
+          <div class="sidebar-user-meta">
+            <div id="sidebarUserEmail" class="sidebar-user-email">user@email.com</div>
+            <div class="sidebar-profile-hint">Tap to View Profile</div>
+          </div>
+        </button>
+
+        <button type="button" class="sidebar-logout-btn" onclick="handleLogout()">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18.36 6.64a9 9 0 1 1-12.73 0" />
+            <line x1="12" y1="2" x2="12" y2="12" />
+          </svg>
+          <span>Logout</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- MAIN CONTENT CONTAINER -->
+    <main class="main-container">
+      <!-- 1. DASHBOARD VIEW -->
+      <section id="page-dashboard" class="page-view active">
+        <!-- Welcome Hero Card -->
+        <div class="welcome-hero-card">
+          <div class="hey-badge">
+            <span>👋</span>
+            <span id="welcomeUserBadge">HEY USER</span>
+          </div>
+          <h1 class="welcome-title">Welcome to <span>OTP MASTER</span></h1>
+
+          <div class="hero-cta-stack">
+            <button type="button" class="btn-emerald-full" onclick="navigateTo('buy')">
+              <span>⚡ BUY NUMBERS</span>
+            </button>
+            <button type="button" class="btn-orange-full" onclick="navigateTo('recharge')">
+              <span>💳 RECHARGE NOW</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 3 Stats Cards (Available Balance, Total Recharge, Total OTP Bought) -->
+        <div class="stats-grid">
+          <div class="stat-card">
+            <div class="stat-label">AVAILABLE BALANCE</div>
+            <div id="statAvailableBalance" class="stat-value">₹0.00</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">TOTAL RECHARGE</div>
+            <div id="statTotalRecharge" class="stat-value">₹0.00</div>
+          </div>
+          <div class="stat-card stat-card-wide">
+            <div class="stat-label">TOTAL OTP BOUGHT</div>
+            <div id="statTotalOtpBought" class="stat-value">0</div>
+          </div>
+        </div>
+
+        <!-- Top Services Overview Card -->
+        <div class="section-card">
+          <div class="section-card-header">
+            <span class="fire-emoji">🔥</span>
+            <h2>Top Services Overview</h2>
+          </div>
+          <div id="topServicesList" class="top-services-list">
+            <div class="skeleton-row">Loading live services...</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. BUY NUMBER / EMAIL VIEW -->
+      <section id="page-buy" class="page-view hidden">
+        <div class="pill-switcher">
+          <button type="button" id="buyModeNumbersBtn" class="pill-switch-btn active" onclick="setBuyMode('number')">Numbers</button>
+          <button type="button" id="buyModeEmailsBtn" class="pill-switch-btn" onclick="setBuyMode('email')">Emails</button>
+        </div>
+
+        <div class="search-box-wrap">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+            <circle cx="11" cy="11" r="8" />
+            <line x1="21" y1="21" x2="16.65" y2="16.65" />
+          </svg>
+          <input type="text" id="serviceSearchInput" placeholder="Search services..." oninput="renderServiceCatalog()" />
+        </div>
+
+        <div id="serviceCatalogList" class="service-catalog-box"></div>
+
+        <button type="button" id="mainBuyBtn" class="btn-buy-action" disabled onclick="executeSelectedPurchase()">
+          BUY
+        </button>
+
+        <!-- Active Numbers Card -->
+        <div class="section-card active-numbers-panel">
+          <div class="active-panel-header">
+            <div class="active-title-wrap">
+              <span class="green-dot"></span>
+              <h3>Active Numbers</h3>
+            </div>
+            <button type="button" class="mini-pill-btn" onclick="refreshActiveOrders(true)">↻ REFRESH</button>
+          </div>
+          <div id="activeOrdersContainer" class="active-orders-list">
+            <div class="empty-box-state">
+              <div class="empty-inbox-icon">📥</div>
+              <div class="empty-title">No active numbers</div>
+              <div class="empty-sub">Buy a number to get started</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. RECHARGE WALLET VIEW -->
+      <section id="page-recharge" class="page-view hidden">
+        <div class="section-card">
+          <h2 class="page-heading">Fund Wallet</h2>
+          <p class="page-subtext">Choose your preferred payment method</p>
+
+          <div class="payment-method-list">
+            <button type="button" class="payment-method-card" onclick="openUpiForm()">
+              <div class="pm-icon pm-green">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                  <rect x="3" y="3" width="7" height="7" />
+                  <rect x="14" y="3" width="7" height="7" />
+                  <rect x="3" y="14" width="7" height="7" />
+                  <path d="M14 14h3v3h-3zM18 18h3v3h-3z" />
+                </svg>
+              </div>
+              <div class="pm-info">
+                <div class="pm-title">UPI (QR) Pay</div>
+                <div class="pm-sub">PhonePe • Paytm • GPay</div>
+              </div>
+              <span class="pm-arrow">→</span>
+            </button>
+
+            <button type="button" class="payment-method-card pm-disabled" onclick="showComingSoon('USDT BEP-20')">
+              <div class="pm-icon pm-teal">💎</div>
+              <div class="pm-info">
+                <div class="pm-title">USDT BEP-20 <span class="coming-soon-pill">Coming Soon</span></div>
+                <div class="pm-sub">Binance Smart Chain (BSC)</div>
+              </div>
+              <span class="pm-arrow">→</span>
+            </button>
+
+            <button type="button" class="payment-method-card pm-disabled" onclick="showComingSoon('Promocode')">
+              <div class="pm-icon pm-pink">🎟️</div>
+              <div class="pm-info">
+                <div class="pm-title">Promocode <span class="coming-soon-pill">Coming Soon</span></div>
+                <div class="pm-sub">Redeem System Vouchers</div>
+              </div>
+              <span class="pm-arrow">→</span>
+            </button>
+          </div>
+
+          <!-- UPI Form -->
+          <div id="upiRechargeFormWrap" class="upi-box hidden">
+            <div class="min-recharge-banner">⚠️ Minimum Recharge: ₹20</div>
+            <label class="amount-label" for="rechargeAmountInput">ENTER AMOUNT</label>
+            <div class="amount-input-row">
+              <span>₹</span>
+              <input type="number" id="rechargeAmountInput" value="20" min="20" step="1" />
+            </div>
+            <div class="quick-chips">
+              <button type="button" onclick="setRechargeAmount(20)">₹20</button>
+              <button type="button" onclick="setRechargeAmount(100)">₹100</button>
+              <button type="button" onclick="setRechargeAmount(500)">₹500</button>
+              <button type="button" onclick="setRechargeAmount(1000)">₹1000</button>
+            </div>
+            <button type="button" id="generateQrBtn" class="btn-emerald-full" onclick="createRechargeRequest()">
+              <span>⊞ GENERATE & PAY NOW</span>
+            </button>
+
+            <div id="qrResultBox" class="qr-result-box hidden"></div>
+
+            <div class="support-warning-box">
+              <div class="sw-title">⚠️ Money Debited but Balance Not Loaded?</div>
+              <div class="sw-sub">Do not submit twice. Contact support if delayed.</div>
+              <button type="button" class="btn-dark-full" onclick="showComingSoon('Contact Support')">
+                🎧 CONTACT SUPPORT <span class="coming-soon-pill">Coming Soon</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. NUMBERS HISTORY VIEW -->
+      <section id="page-orders" class="page-view hidden">
+        <div class="section-card">
+          <div class="history-top-row">
+            <h2>Numbers History</h2>
+            <button type="button" class="mini-pill-btn" onclick="loadOrdersHistory()">↻ Refresh</button>
+          </div>
+          <div id="ordersHistoryList" class="history-list"></div>
+        </div>
+      </section>
+
+      <!-- 5. TRANSACTION HISTORY VIEW -->
+      <section id="page-transactions" class="page-view hidden">
+        <div class="section-card">
+          <div class="history-top-row">
+            <h2>Transaction History</h2>
+            <button type="button" class="mini-pill-btn" onclick="loadWalletData()">↻ Refresh</button>
+          </div>
+          <div id="transactionsHistoryList" class="history-list"></div>
+        </div>
+      </section>
+
+      <!-- 6. CHECK SMS FORMAT VIEW -->
+      <section id="page-sms-format" class="page-view hidden">
+        <div class="section-card">
+          <h2>Check SMS Format</h2>
+          <p class="page-subtext">Supported standard OTP message templates delivered by our servers:</p>
+          <div class="sms-format-samples">
+            <div class="format-item">
+              <strong>WhatsApp / Business</strong>
+              <code>Your WhatsApp code: 482-910. You can also tap on this link to verify.</code>
+            </div>
+            <div class="format-item">
+              <strong>Telegram</strong>
+              <code>Telegram code: 73915. You can also tap on this link to log in.</code>
+            </div>
+            <div class="format-item">
+              <strong>Google / Gmail</strong>
+              <code>G-619204 is your Google verification code.</code>
+            </div>
+            <div class="format-item">
+              <strong>Indian Apps (Zomato / Swiggy / Flipkart)</strong>
+              <code>849201 is your OTP for login. Valid for 10 minutes.</code>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 7. NOTIFICATIONS / UPDATES VIEW -->
+      <section id="page-updates" class="page-view hidden">
+        <div class="section-card">
+          <h2>Platform Announcements</h2>
+          <div id="updatesListContainer" class="history-list"></div>
+        </div>
+      </section>
+
+      <!-- 8. PROFILE VIEW -->
+      <section id="page-profile" class="page-view hidden">
+        <div class="section-card">
+          <h2>Account Profile</h2>
+          <div class="input-group">
+            <label>Email Address</label>
+            <input type="text" id="profileEmailInput" disabled />
+          </div>
+          <div class="input-group">
+            <label for="profileNameInput">Full Name</label>
+            <input type="text" id="profileNameInput" placeholder="Your Name" />
+          </div>
+          <button type="button" class="btn-emerald-full" onclick="saveProfileName()">Save Profile</button>
+        </div>
+      </section>
+
+      <!-- 9. ADMIN PANEL VIEW -->
+      <section id="page-admin" class="page-view hidden">
+        <div class="section-card">
+          <div class="history-top-row">
+            <h2>Admin Control Panel</h2>
+            <button type="button" class="mini-pill-btn" onclick="loadAdminPanel()">↻ Reload</button>
+          </div>
+          <div id="adminProviderBalances" class="admin-block"></div>
+          <div id="adminPendingRecharges" class="admin-block"></div>
+          <div id="adminRecentOrders" class="admin-block"></div>
+        </div>
+      </section>
+
+      <footer class="app-footer">
+        © 2026 <span>OTP MASTER</span> ⭐ All Rights Reserved
+      </footer>
+    </main>
+  </div>
+
+  <script src="script.js"></script>
 </body>
 </html>
+
