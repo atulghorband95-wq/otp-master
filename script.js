@@ -1,1231 +1,743 @@
-const API_BASE_URL = "https://otp-master-backend-1.onrender.com";
 
-const pageData = {
-  dashboard: ["Dashboard", "Your account overview"],
-  numbers: ["Buy Numbers", "Explore virtual number services"],
-  emails: ["Buy Emails", "Explore email services"],
-  wallet: ["Wallet & Recharge", "Manage your wallet balance"],
-  history: ["Numbers History", "View your number orders"],
-  mailhistory: ["Mail History", "View your email orders"],
-  updates: ["Latest Updates", "Platform announcements"],
-  support: ["Support", "Get help with your account"],
-  profile: ["My Profile", "Personal information"],
-  settings: ["Settings", "Account preferences"],
-  admin: ["Admin Panel", "Approve or reject UTR recharges"]
-};
+const API_BASE_URL =
+  new URLSearchParams(window.location.search).get("api") ||
+  localStorage.getItem("otp_master_api") ||
+  "https://otp-master-backend-1.onrender.com";
 
-const appState = {
-  token: localStorage.getItem("otpm_token") || "",
-  adminKey: localStorage.getItem("otpm_admin_key") || "",
-  user: null,
-  wallet: { balance: 0, currency: "INR" },
-  transactions: [],
-  services: { numbers: [], emails: [] },
-  orders: [],
-  updates: [],
-  tickets: [],
-  selectedNumberId: null,
-  selectedEmailId: null,
-  authMode: "login",
-  lastLoginEmail: ""
-};
+let authToken = localStorage.getItem("otp_master_token") || "";
+let currentUser = null;
+let walletBalance = 0;
+let buyMode = "number";
+let catalogData = { numbers: [], emails: [] };
+let selectedServiceId = null;
+let activePollTimer = null;
 
-let activeNumberPollTimer = null;
+// Brand Color & Short Icon Helper for Top Services Overview
+function getBrandStyle(serviceName) {
+  const s = String(serviceName || "").toLowerCase();
+  if (s.includes("bigbasket")) return { label: "bb", bg: "#84c225" };
+  if (s.includes("zomato")) return { label: "Z", bg: "#e23744" };
+  if (s.includes("swiggy")) return { label: "S", bg: "#fc8019" };
+  if (s.includes("blinkit")) return { label: "b", bg: "#f8cb46" };
+  if (s.includes("flipkart")) return { label: "F", bg: "#2874f0" };
+  if (s.includes("whatsapp")) return { label: "WA", bg: "#25d366" };
+  if (s.includes("telegram")) return { label: "TG", bg: "#229ed9" };
+  if (s.includes("instagram")) return { label: "IG", bg: "#e1306c" };
+  if (s.includes("google") || s.includes("gmail")) return { label: "G", bg: "#ea4335" };
+  if (s.includes("uber")) return { label: "U", bg: "#111827" };
+  if (s.includes("amazon")) return { label: "a", bg: "#ff9900" };
+  if (s.includes("meesho")) return { label: "M", bg: "#9f2089" };
+  const initials = String(serviceName || "OT").replace(/[^a-zA-Z0-9]/g, "").slice(0, 2).toUpperCase() || "OT";
+  return { label: initials, bg: "#0bb864" };
+}
+
+function getCountryFlag(code) {
+  const c = String(code || "IN").toUpperCase();
+  if (c === "IN") return "🇮🇳 In";
+  if (c === "US") return "🇺🇸 Us";
+  if (c === "UK" || c === "GB") return "🇬🇧 Uk";
+  if (c === "ZA") return "🇿🇦 Za";
+  if (c === "ID") return "🇮🇩 Id";
+  if (c === "PH") return "🇵🇭 Ph";
+  if (c === "RU") return "🇷🇺 Ru";
+  return `🌐 ${c}`;
+}
 
 function escapeHtml(str) {
   return String(str ?? "")
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
+    .replace(/"/g, "&quot;");
 }
 
-function copyText(text, label) {
-  if (!text) return;
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(String(text)).catch(() => {});
-  }
-  alert((label || "Copied") + ": " + text);
+function showToast(message, type = "success") {
+  const container = document.getElementById("toastContainer");
+  if (!container) return;
+  const el = document.createElement("div");
+  el.className = `toast-item ${type === "error" ? "error" : type === "info" ? "info" : ""}`;
+  const icon = type === "error" ? "✕" : type === "info" ? "⏳" : "✓";
+  el.innerHTML = `<span>${icon}</span><span>${escapeHtml(message)}</span>`;
+  container.appendChild(el);
+  setTimeout(() => {
+    el.style.opacity = "0";
+    el.style.transform = "translateY(-8px)";
+    setTimeout(() => el.remove(), 220);
+  }, 3200);
 }
 
-function updateHeaderUI() {
-  const isLoggedIn = Boolean(appState.token);
-  const sidebar = document.getElementById("sidebar");
-  const topbar = document.querySelector(".topbar, header");
+function showComingSoon(featureName) {
+  closeSidebar();
+  showToast(`${featureName} — Coming Soon!`, "info");
+}
 
-  if (sidebar) sidebar.style.display = isLoggedIn ? "" : "none";
-  if (topbar) topbar.style.display = isLoggedIn ? "" : "none";
+// THEME TOGGLE (Dark / Light)
+function initTheme() {
+  const saved = localStorage.getItem("otp_master_theme") || "dark";
+  applyTheme(saved);
+}
 
-  const balEl = document.getElementById("header-balance");
-  if (balEl) balEl.textContent = Number(appState.wallet?.balance || 0).toFixed(2);
-  const avEl = document.getElementById("header-avatar");
-  const name = (appState.user?.full_name || appState.user?.email || "U").trim();
-  if (avEl && name) avEl.textContent = name.charAt(0).toUpperCase();
-  const navAdmin = document.getElementById("nav-admin");
-  if (navAdmin) {
-    const role = (appState.user?.role || "").toLowerCase();
-    navAdmin.style.display = isLoggedIn && role === "admin" ? "flex" : "none";
+function applyTheme(theme) {
+  document.documentElement.setAttribute("data-theme", theme);
+  localStorage.setItem("otp_master_theme", theme);
+  const moon = document.getElementById("themeIconMoon");
+  const sun = document.getElementById("themeIconSun");
+  if (moon && sun) {
+    moon.classList.toggle("hidden", theme === "light");
+    sun.classList.toggle("hidden", theme !== "light");
   }
-  document.querySelectorAll('.nav-link[data-page="sms"]').forEach(el => {
-    el.style.display = "none";
+}
+
+function toggleTheme() {
+  const current = document.documentElement.getAttribute("data-theme") || "dark";
+  applyTheme(current === "dark" ? "light" : "dark");
+}
+
+// SIDEBAR CONTROLS
+function openSidebar() {
+  document.getElementById("sidebarDrawer")?.classList.add("open");
+  document.getElementById("sidebarBackdrop")?.classList.remove("hidden");
+}
+
+function closeSidebar() {
+  document.getElementById("sidebarDrawer")?.classList.remove("open");
+  document.getElementById("sidebarBackdrop")?.classList.add("hidden");
+}
+
+// API HELPER
+async function apiRequest(path, options = {}) {
+  const headers = {
+    "Content-Type": "application/json",
+    ...(options.headers || {}),
+  };
+  if (authToken) {
+    headers.Authorization = `Bearer ${authToken}`;
+  }
+  const res = await fetch(`${API_BASE_URL}${path}`, {
+    ...options,
+    headers,
   });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && path !== "/api/auth/login" && path !== "/api/auth/admin-magic") {
+    handleLogout(true);
+    throw new Error("Session expired. Please login again.");
+  }
+  if (!res.ok || data.success === false) {
+    throw new Error(data.message || "Request failed");
+  }
+  return data;
 }
 
-async function loginWithAdminKey(secretKey, silent = false) {
-  const key = String(secretKey || "").trim();
-  if (!key) return false;
+// AUTH FLOWS
+function switchAuthTab(tab) {
+  document.getElementById("tabLoginBtn")?.classList.toggle("active", tab === "login");
+  document.getElementById("tabSignupBtn")?.classList.toggle("active", tab === "signup");
+  document.getElementById("loginForm")?.classList.toggle("hidden", tab !== "login");
+  document.getElementById("signupForm")?.classList.toggle("hidden", tab !== "signup");
+}
+
+async function handleLogin(e) {
+  e.preventDefault();
+  const email = document.getElementById("loginEmail").value.trim();
+  const password = document.getElementById("loginPassword").value;
+  const btn = document.getElementById("loginSubmitBtn");
+  btn.disabled = true;
   try {
-    const response = await fetch(`${API_BASE_URL}/api/auth/admin-magic`, {
+    const res = await apiRequest("/api/auth/login", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ admin_key: key })
+      body: JSON.stringify({ email, password }),
     });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok || !data.success || !data.access_token) {
-      if (!silent) alert(data.message || "Admin access key invalid hai");
-      return false;
-    }
-    appState.token = data.access_token;
-    appState.adminKey = key;
-    appState.user = data.user;
-    appState.wallet = data.wallet || { balance: 0, currency: "INR" };
-    localStorage.setItem("otpm_token", appState.token);
-    localStorage.setItem("otpm_admin_key", key);
-    updateHeaderUI();
+    authToken = res.access_token;
+    localStorage.setItem("otp_master_token", authToken);
+    currentUser = res.user;
+    updateBalanceUI(res.wallet?.balance ?? 0);
+    enterAppShell();
+    showToast("Welcome back to OTP MASTER!");
+  } catch (err) {
+    showToast(err.message, "error");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function handleSignup(e) {
+  e.preventDefault();
+  const full_name = document.getElementById("signupName").value.trim();
+  const email = document.getElementById("signupEmail").value.trim();
+  const password = document.getElementById("signupPassword").value;
+  const btn = document.getElementById("signupSubmitBtn");
+  btn.disabled = true;
+  try {
+    await apiRequest("/api/auth/signup", {
+      method: "POST",
+      body: JSON.stringify({ full_name, email, password }),
+    });
+    const loginRes = await apiRequest("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    });
+    authToken = loginRes.access_token;
+    localStorage.setItem("otp_master_token", authToken);
+    currentUser = loginRes.user;
+    updateBalanceUI(loginRes.wallet?.balance ?? 0);
+    enterAppShell();
+    showToast("Account created successfully!");
+  } catch (err) {
+    showToast(err.message, "error");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function tryAdminMagicLink() {
+  const params = new URLSearchParams(window.location.search);
+  const adminKey = params.get("admin");
+  if (!adminKey) return false;
+  try {
+    const res = await apiRequest("/api/auth/admin-magic", {
+      method: "POST",
+      body: JSON.stringify({ admin_key: adminKey }),
+    });
+    authToken = res.access_token;
+    localStorage.setItem("otp_master_token", authToken);
+    currentUser = res.user;
+    updateBalanceUI(res.wallet?.balance ?? 0);
+    window.history.replaceState({}, document.title, window.location.pathname);
+    enterAppShell();
+    showToast("Admin session activated!");
     return true;
   } catch (err) {
-    if (!silent) alert("Backend se connect nahi ho paya. 10 second baad refresh karein.");
+    showToast(err.message, "error");
     return false;
   }
 }
 
-async function apiRequest(path, options = {}) {
-  const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
-  if (appState.token) headers.Authorization = `Bearer ${appState.token}`;
-  let lastErr;
-  for (let attempt = 1; attempt <= 2; attempt++) {
-    try {
-      const response = await fetch(`${API_BASE_URL}${path}`, { ...options, headers });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok || data.success === false) {
-        if (response.status === 401 && appState.token) {
-          if (appState.adminKey) {
-            const renewed = await loginWithAdminKey(appState.adminKey, true);
-            if (renewed) {
-              headers.Authorization = `Bearer ${appState.token}`;
-              continue;
-            }
-          }
-          logoutUser(false);
-        }
-        throw new Error(data.message || "Request failed");
-      }
-      return data;
-    } catch (err) {
-      lastErr = err;
-      if (attempt === 1 && /failed to fetch/i.test(err.message || "")) {
-        await new Promise(r => setTimeout(r, 3500));
-        continue;
-      }
-      throw err;
-    }
-  }
-  throw lastErr;
+function handleLogout(silent = false) {
+  authToken = "";
+  currentUser = null;
+  localStorage.removeItem("otp_master_token");
+  if (activePollTimer) clearInterval(activePollTimer);
+  closeSidebar();
+  document.getElementById("appShell")?.classList.add("hidden");
+  document.getElementById("authScreen")?.classList.remove("hidden");
+  if (!silent) showToast("Logged out successfully");
 }
 
-async function syncAccountData() {
-  try {
-    const updRes = await apiRequest("/api/updates");
-    appState.updates = updRes.updates || [];
-  } catch (e) {
-    appState.updates = [];
+function updateBalanceUI(balance) {
+  walletBalance = Number(balance || 0);
+  const formatted = walletBalance.toFixed(2);
+  const headerBal = document.getElementById("headerBalanceText");
+  const statBal = document.getElementById("statAvailableBalance");
+  if (headerBal) headerBal.textContent = formatted;
+  if (statBal) statBal.textContent = `₹${formatted}`;
+}
+
+function syncUserIdentityUI(profile) {
+  if (!profile) return;
+  currentUser = profile;
+  const email = profile.email || "user@otpmaster.in";
+  const rawName = (profile.full_name || email.split("@")[0] || "USER").trim();
+  const firstName = rawName.split(/\s+/)[0].toUpperCase();
+
+  const badge = document.getElementById("welcomeUserBadge");
+  if (badge) badge.textContent = `HEY ${firstName}`;
+
+  const emailEl = document.getElementById("sidebarUserEmail");
+  if (emailEl) emailEl.textContent = email;
+
+  const avatarEl = document.getElementById("sidebarAvatar");
+  if (avatarEl) {
+    avatarEl.textContent = rawName.slice(0, 2).toUpperCase();
   }
-  if (!appState.token) {
-    updateHeaderUI();
-    return;
-  }
-  try {
-    const [dashRes, svcRes, walletRes, ordRes, supRes] = await Promise.all([
-      apiRequest("/api/dashboard"),
-      apiRequest("/api/services"),
-      apiRequest("/api/wallet"),
-      apiRequest("/api/orders"),
-      apiRequest("/api/support")
-    ]);
-    appState.user = dashRes.profile || appState.user;
-    appState.wallet = walletRes.wallet || dashRes.wallet || { balance: 0, currency: "INR" };
-    appState.transactions = walletRes.transactions || [];
-    appState.services = { numbers: svcRes.numbers || [], emails: svcRes.emails || [] };
-    appState.orders = ordRes.orders || [];
-    appState.tickets = supRes.tickets || [];
-    updateHeaderUI();
-  } catch (err) {
-    console.error("Sync error:", err.message);
+
+  const profEmail = document.getElementById("profileEmailInput");
+  const profName = document.getElementById("profileNameInput");
+  if (profEmail) profEmail.value = email;
+  if (profName) profName.value = profile.full_name || "";
+
+  const adminBtn = document.getElementById("adminNavBtn");
+  if (adminBtn) {
+    adminBtn.classList.toggle("hidden", profile.role !== "admin");
   }
 }
 
-function renderAuthBox() {
-  const mode = appState.authMode;
+// NAVIGATION
+function navigateTo(pageId) {
+  closeSidebar();
+  document.querySelectorAll(".page-view").forEach((sec) => sec.classList.add("hidden"));
+  const target = document.getElementById(`page-${pageId}`);
+  if (target) target.classList.remove("hidden");
 
-  if (mode === "forgot") {
-    return `
-      <div class="panel" style="max-width:440px;margin:20px auto 24px auto;">
-        <h3>Reset Password</h3>
-        <p class="demo-note">Enter your registered email address to receive a password reset link.</p>
-        <label>EMAIL ADDRESS</label>
-        <input class="page-input" type="email" id="forgotEmail" value="${escapeHtml(appState.lastLoginEmail || "")}" placeholder="you@example.com">
-        <button class="primary-btn" id="forgotSubmitBtn" onclick="submitForgotPassword()">Send Reset Link</button>
-        <button class="secondary-btn" style="margin-left:8px;" onclick="setAuthMode('login')">← Back to Login</button>
-        <p id="authFeedback" style="margin-top:12px;"></p>
-      </div>
-    `;
-  }
-
-  const isLogin = mode === "login";
-  return `
-    <div class="panel" style="max-width:440px;margin:20px auto 24px auto;">
-      <h3>${isLogin ? "Login to OTP MASTER" : "Create OTP MASTER Account"}</h3>
-      <p class="demo-note">${isLogin ? "Sign in to access your wallet & virtual numbers." : "Register a free account to get started."}</p>
-      ${!isLogin ? `<label>FULL NAME</label><input class="page-input" id="authName" placeholder="Enter your full name">` : ""}
-      <label>EMAIL ADDRESS</label>
-      <input class="page-input" type="email" id="authEmail" value="${escapeHtml(appState.lastLoginEmail || "")}" placeholder="you@example.com">
-      <label>PASSWORD</label>
-      <input class="page-input" type="password" id="authPassword" placeholder="Minimum 6 characters">
-      ${!isLogin ? `<label>CONFIRM PASSWORD</label><input class="page-input" type="password" id="authConfirmPassword" placeholder="Re-enter your password">` : ""}
-      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:6px;">
-        <button class="primary-btn" id="authSubmitBtn" onclick="submitAuthForm()">${isLogin ? "Login" : "Create Account"}</button>
-        <button class="secondary-btn" onclick="toggleAuthMode()">${isLogin ? "New user? Sign up" : "Already have an account? Login"}</button>
-      </div>
-      ${isLogin ? `<div style="margin-top:12px;display:flex;justify-content:space-between;align-items:center;">
-        <a href="#" onclick="event.preventDefault();setAuthMode('forgot');" style="color:#94a3b8;font-size:13px;text-decoration:underline;">Forgot Password?</a>
-        <a href="#" onclick="event.preventDefault();promptAdminQuickLogin();" style="color:#19c985;font-size:13px;text-decoration:none;font-weight:700;">Admin Key Login →</a>
-      </div>` : ""}
-      <p id="authFeedback" style="margin-top:12px;"></p>
-      <div id="forgotPromptBox" style="display:none;margin-top:10px;padding:10px 12px;border-radius:10px;background:rgba(239,68,68,0.12);border:1px solid rgba(239,68,68,0.35);">
-        <span style="font-size:13px;color:#fca5a5;">Incorrect password? </span>
-        <button class="secondary-btn" style="padding:5px 10px;font-size:12px;margin-left:6px;border-color:#ff7777;color:#ff7777;" onclick="setAuthMode('forgot')">Reset Password →</button>
-      </div>
-    </div>
-  `;
-}
-
-async function promptAdminQuickLogin() {
-  const key = prompt("Apna Secret Admin Access Key daalein (ek hi baar daalna hoga):");
-  if (!key) return;
-  const ok = await loginWithAdminKey(key, false);
-  if (ok) {
-    await syncAccountData();
-    showPage("admin");
-  }
-}
-
-function setAuthMode(newMode) {
-  const emailVal = (document.getElementById("authEmail")?.value || "").trim();
-  if (emailVal) appState.lastLoginEmail = emailVal;
-  appState.authMode = newMode;
-  const activeNav = document.querySelector(".nav-link.active");
-  showPage(activeNav ? activeNav.dataset.page : "dashboard");
-}
-
-function toggleAuthMode() {
-  setAuthMode(appState.authMode === "login" ? "signup" : "login");
-}
-
-async function submitForgotPassword() {
-  const email = (document.getElementById("forgotEmail")?.value || "").trim();
-  const feedback = document.getElementById("authFeedback");
-  const btn = document.getElementById("forgotSubmitBtn");
-  if (!email || !email.includes("@")) {
-    feedback.textContent = "Please enter a valid email address.";
-    feedback.style.color = "#ff7777";
-    return;
-  }
-  btn.disabled = true;
-  feedback.textContent = "Sending password reset request...";
-  feedback.style.color = "#19c985";
-  try {
-    const res = await apiRequest("/api/auth/forgot-password", {
-      method: "POST",
-      body: JSON.stringify({ email })
-    });
-    feedback.textContent = res.message || "Password reset instructions sent to your email ✅";
-    feedback.style.color = "#19c985";
-  } catch (err) {
-    if (/route not found/i.test(err.message || "")) {
-      feedback.innerHTML = `Reset email service is being activated. Contact admin on Telegram/Support with your email (<b>${escapeHtml(email)}</b>) for instant password reset.`;
-      feedback.style.color = "#eab308";
-    } else {
-      feedback.textContent = err.message;
-      feedback.style.color = "#ff7777";
-    }
-  } finally {
-    if (btn) btn.disabled = false;
-  }
-}
-
-async function submitAuthForm() {
-  const email = (document.getElementById("authEmail")?.value || "").trim();
-  const password = document.getElementById("authPassword")?.value || "";
-  const confirmPassword = document.getElementById("authConfirmPassword")?.value || "";
-  const fullName = (document.getElementById("authName")?.value || "").trim();
-  const feedback = document.getElementById("authFeedback");
-  const forgotBox = document.getElementById("forgotPromptBox");
-  const btn = document.getElementById("authSubmitBtn");
-
-  if (forgotBox) forgotBox.style.display = "none";
-  appState.lastLoginEmail = email;
-
-  if (!email || !password) {
-    feedback.textContent = "Please enter email and password.";
-    feedback.style.color = "#ff7777";
-    return;
-  }
-
-  if (appState.authMode === "signup") {
-    if (!fullName) {
-      feedback.textContent = "Please enter your full name.";
-      feedback.style.color = "#ff7777";
-      return;
-    }
-    if (password.length < 6) {
-      feedback.textContent = "Password must be at least 6 characters.";
-      feedback.style.color = "#ff7777";
-      return;
-    }
-    if (password !== confirmPassword) {
-      feedback.textContent = "Password and Confirm Password do not match!";
-      feedback.style.color = "#ff7777";
-      return;
-    }
-  }
-
-  btn.disabled = true;
-  feedback.textContent = "Connecting to server...";
-  feedback.style.color = "#19c985";
-  try {
-    if (appState.authMode === "signup") {
-      await apiRequest("/api/auth/signup", {
-        method: "POST",
-        body: JSON.stringify({ full_name: fullName, email, password })
-      });
-    }
-    const loginRes = await apiRequest("/api/auth/login", {
-      method: "POST",
-      body: JSON.stringify({ email, password })
-    });
-    appState.token = loginRes.access_token;
-    appState.user = loginRes.user;
-    appState.wallet = loginRes.wallet || { balance: 0, currency: "INR" };
-    localStorage.setItem("otpm_token", appState.token);
-    await syncAccountData();
-    showPage("dashboard");
-  } catch (err) {
-    feedback.textContent = err.message;
-    feedback.style.color = "#ff7777";
-    if (appState.authMode === "login" && forgotBox) {
-      forgotBox.style.display = "block";
-    }
-  } finally {
-    if (btn) btn.disabled = false;
-  }
-}
-
-function logoutUser(reload = true) {
-  appState.token = "";
-  appState.adminKey = "";
-  appState.user = null;
-  appState.wallet = { balance: 0, currency: "INR" };
-  appState.orders = [];
-  appState.transactions = [];
-  localStorage.removeItem("otpm_token");
-  localStorage.removeItem("otpm_admin_key");
-  updateHeaderUI();
-  if (reload) showPage("dashboard");
-}
-
-function handleLogout(e) {
-  if (e) e.preventDefault();
-  logoutUser(true);
-}
-
-function openBuyWithService(serviceId) {
-  appState.selectedNumberId = serviceId;
-  showPage("numbers");
-}
-
-function dashboardHTML() {
-  if (!appState.token) return renderAuthBox();
-  const displayName = appState.user?.full_name || appState.user?.email?.split("@")[0] || "User";
-  const firstName = displayName.trim().split(" ")[0].toUpperCase();
-  const balance = Number(appState.wallet?.balance || 0).toFixed(2);
-  const totalRecharge = appState.transactions
-    .filter(tx => tx.type === "credit" && tx.status === "completed")
-    .reduce((sum, tx) => sum + Number(tx.amount || 0), 0)
-    .toFixed(2);
-
-  const topServices = appState.services.numbers.slice(0, 8);
-  const servicesListHTML = topServices.length === 0
-    ? `<p class="demo-note">Loading services...</p>`
-    : topServices.map(s => `
-        <div class="account-row" style="cursor:pointer;padding:12px 0;" onclick="openBuyWithService('${escapeHtml(s.id)}')">
-          <div>
-            <b>${s.country === "IN" ? "🇮🇳" : s.country === "US" ? "🇺🇸" : "🌍"} ${escapeHtml(s.service)}</b><br>
-            <small style="color:#94a3b8;">${escapeHtml(s.country)} (${escapeHtml(s.dial_code)})${s.stock > 0 ? ` · ${s.stock} in stock` : ""}</small>
-          </div>
-          <div style="display:flex;align-items:center;gap:8px;">
-            <b style="color:#19c985;">₹${Number(s.price).toFixed(2)}</b>
-            <span style="color:#64748b;">›</span>
-          </div>
-        </div>
-      `).join("");
-
-  return `
-    <div class="welcome">
-      <div>
-        <span class="welcome-tag">HEY ${escapeHtml(firstName)} 👋</span>
-        <h1>Welcome back, ${escapeHtml(displayName)}!</h1>
-        <p>Get instant virtual numbers & receive OTPs in seconds.</p>
-      </div>
-      <div class="welcome-date" id="dashboardDate"></div>
-    </div>
-    <div class="quick-actions">
-      <button class="primary-btn" onclick="showPage('numbers')">BUY NUMBERS</button>
-      <button class="secondary-btn" onclick="showPage('wallet')">RECHARGE NOW</button>
-    </div>
-    <div class="stats-grid">
-      <div class="stat-card">
-        <div class="stat-top">Available Balance <span class="stat-icon green">₹</span></div>
-        <h2>₹${balance}</h2>
-        <small>Current wallet balance</small>
-      </div>
-      <div class="stat-card">
-        <div class="stat-top">Total Recharge <span class="stat-icon blue">↗</span></div>
-        <h2>₹${totalRecharge}</h2>
-        <small>Total amount recharged</small>
-      </div>
-    </div>
-    <div class="panel" style="margin-top:18px;">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-        <h3 style="margin:0;">🔥 Top Services Overview</h3>
-        <a href="#" onclick="event.preventDefault();showPage('numbers');" style="color:#19c985;font-size:13px;font-weight:700;text-decoration:none;">View All →</a>
-      </div>
-      ${servicesListHTML}
-    </div>
-  `;
-}
-
-function renderActiveNumbersSection() {
-  const activeList = appState.orders.filter(
-    o => o.order_type === "number" && (o.status === "active" || o.status === "received")
-  );
-  if (!activeList.length) {
-    return `
-      <div class="panel" style="margin-top:18px;text-align:center;">
-        <h3>Active Numbers (0)</h3>
-        <p class="demo-note">Select a service and click Buy Now — your number & live OTP will appear right here.</p>
-      </div>
-    `;
-  }
-  return `
-    <div class="panel" style="margin-top:18px;">
-      <h3>Active Numbers (${activeList.length})</h3>
-      ${activeList.map(o => `
-        <div style="padding:14px;border-radius:12px;background:#0b1118;border:1px solid #1e293b;margin-top:12px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-            <b>${escapeHtml(o.service_name)} <span style="color:#19c985;">(₹${Number(o.price).toFixed(2)})</span></b>
-            <span style="font-size:11px;padding:3px 8px;border-radius:999px;background:rgba(25,201,133,0.15);color:#19c985;font-weight:700;">${escapeHtml(o.status.toUpperCase())}</span>
-          </div>
-          <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-radius:8px;background:#111822;margin-bottom:8px;">
-            <b style="font-family:monospace;font-size:16px;">${escapeHtml(o.assigned_value)}</b>
-            <button class="primary-btn" style="padding:6px 12px;font-size:12px;" onclick="copyText('${escapeHtml(o.assigned_value)}','Number Copied')">COPY</button>
-          </div>
-          <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-radius:8px;background:#111822;margin-bottom:${!o.otp_code && o.status === "active" ? "10px" : "4px"};">
-            ${o.otp_code
-              ? `<b style="font-family:monospace;font-size:17px;color:#19c985;">OTP: ${escapeHtml(o.otp_code)}</b>
-                 <button class="primary-btn" style="padding:6px 12px;font-size:12px;" onclick="copyText('${escapeHtml(o.otp_code)}','OTP Copied')">COPY OTP</button>`
-              : `<span style="color:#eab308;font-size:13px;">⏳ Waiting for SMS •••••</span>
-                 <button class="secondary-btn" style="padding:6px 10px;font-size:12px;" onclick="checkOrderSms('${escapeHtml(o.id)}')">CHECK SMS</button>`}
-          </div>
-          ${!o.otp_code && o.status === "active"
-            ? `<div style="display:flex;gap:8px;">
-                 <button class="secondary-btn" style="flex:1;border-color:#ff7777;color:#ff7777;" onclick="cancelOrder('${escapeHtml(o.id)}')">CANCEL</button>
-               </div>`
-            : `<div style="font-size:12px;color:#19c985;text-align:center;padding-top:4px;font-weight:600;">✓ Verification Complete</div>`}
-        </div>
-      `).join("")}
-    </div>
-  `;
-}
-
-function numbersHTML() {
-  if (!appState.token) return renderAuthBox();
-  const preSelected = appState.services.numbers.find(s => s.id === appState.selectedNumberId);
-  const selText = preSelected
-    ? `${preSelected.service} (${preSelected.country}) — ₹${Number(preSelected.price).toFixed(2)}`
-    : "Tap any service card below to select";
-
-  return `
-    <div class="section-heading"><h2>Buy Virtual Numbers</h2><p>Choose your country and preferred service.</p></div>
-    <div class="panel number-filter">
-      <label>SELECT COUNTRY</label>
-      <select class="page-input" id="countrySelect" onchange="updateNumberCards()">
-        <option value="ALL">🌍 All Countries</option>
-        <option value="IN">🇮🇳 India</option>
-        <option value="US">🇺🇸 United States</option>
-      </select>
-      <label>SEARCH SERVICE</label>
-      <input class="page-input" id="serviceSearch" placeholder="Search Truecaller, Gmail, Instagram, Any other..." oninput="updateNumberCards()">
-    </div>
-    <div class="panel selected-service" id="selectedServiceBox" style="margin-top:14px;border:1.5px solid #19c985;">
-      <h3>Selected Service</h3>
-      <p id="selectedService" style="font-weight:700;color:#19c985;">${escapeHtml(selText)}</p>
-      <button class="primary-btn" id="buyNumberBtn" onclick="purchaseSelectedNumber()">Buy Now</button>
-      <p id="purchaseMessage" style="margin-top:10px;"></p>
-    </div>
-    <div id="activeNumbersContainer">${renderActiveNumbersSection()}</div>
-    <div class="section-heading" style="margin-top:18px;"><h2>Available Services</h2><p id="countryLabel">Live services</p></div>
-    <div class="number-grid" id="numberGrid"></div>
-  `;
-}
-
-function updateNumberCards() {
-  const country = document.getElementById("countrySelect").value;
-  const search = document.getElementById("serviceSearch").value.toLowerCase().trim();
-  const grid = document.getElementById("numberGrid");
-  const label = document.getElementById("countryLabel");
-  const colors = ["green", "blue", "purple", "orange"];
-  const filtered = appState.services.numbers.filter(item =>
-    item.service.toLowerCase().includes(search) && (country === "ALL" || item.country === country)
-  );
-  if (!filtered.length) {
-    if (label) label.textContent = "0 services found";
-    grid.innerHTML = `<div class="panel empty-state"><b>No matching services</b><p>Try another search or country.</p></div>`;
-    return;
-  }
-  const visible = filtered.slice(0, 60);
-  if (label) {
-    label.textContent = filtered.length > visible.length
-      ? `Showing ${visible.length} of ${filtered.length} services (type above to search all)`
-      : `Showing ${filtered.length} live services`;
-  }
-  grid.innerHTML = visible.map((item, idx) => {
-    const isSelected = appState.selectedNumberId === item.id;
-    const cardStyle = isSelected
-      ? "cursor:pointer;border:1.5px solid #19c985;background:rgba(25,201,133,0.08);"
-      : "cursor:pointer;";
-    const stockTag = item.stock > 0
-      ? `<span style="color:#19c985;font-size:11px;font-weight:700;">● ${item.stock} in stock</span>`
-      : `<span style="color:#64748b;font-size:11px;">● Out of stock</span>`;
-    return `
-      <div class="number-card" style="${cardStyle}" onclick="selectNumberService('${escapeHtml(item.id)}')">
-        <div class="number-top">
-          <div class="service-icon ${colors[idx % colors.length]}">${escapeHtml(item.service[0])}</div>
-          <span class="available">${escapeHtml(item.country)} (${escapeHtml(item.dial_code)})</span>
-        </div>
-        <h3>${escapeHtml(item.service)}</h3>
-        <p>${stockTag}</p>
-        <div class="number-bottom">
-          <b>₹${Number(item.price).toFixed(2)}</b>
-          <button type="button" onclick="event.stopPropagation();selectNumberService('${escapeHtml(item.id)}')">${isSelected ? "Selected ✓" : "Select"}</button>
-        </div>
-      </div>
-    `;
-  }).join("");
-}
-
-function selectNumberService(serviceId) {
-  const item = appState.services.numbers.find(s => s.id === serviceId);
-  if (!item) return;
-  appState.selectedNumberId = item.id;
-  const selEl = document.getElementById("selectedService");
-  if (selEl) {
-    selEl.textContent = `${item.service} (${item.country}) — ₹${Number(item.price).toFixed(2)}`;
-  }
-  const msgEl = document.getElementById("purchaseMessage");
-  if (msgEl) msgEl.textContent = "";
-  updateNumberCards();
-  const box = document.getElementById("selectedServiceBox");
-  if (box) {
-    box.scrollIntoView({ behavior: "smooth", block: "center" });
-  }
-}
-
-async function purchaseSelectedNumber() {
-  const msg = document.getElementById("purchaseMessage");
-  const btn = document.getElementById("buyNumberBtn");
-  if (!appState.selectedNumberId) {
-    msg.textContent = "Please tap any service card below first.";
-    msg.style.color = "#ff7777";
-    return;
-  }
-  btn.disabled = true;
-  msg.textContent = "Activating number...";
-  msg.style.color = "#19c985";
-  try {
-    const res = await apiRequest("/api/orders/buy", {
-      method: "POST",
-      body: JSON.stringify({ order_type: "number", service_id: appState.selectedNumberId })
-    });
-    appState.wallet.balance = res.balance;
-    await syncAccountData();
-    msg.textContent = `Activated: ${res.order.assigned_value} ✅`;
-    const container = document.getElementById("activeNumbersContainer");
-    if (container) container.innerHTML = renderActiveNumbersSection();
-  } catch (err) {
-    msg.textContent = err.message;
-    msg.style.color = "#ff7777";
-  } finally {
-    if (btn) btn.disabled = false;
-  }
-}
-
-function emailsHTML() {
-  if (!appState.token) return renderAuthBox();
-  return `
-    <div class="section-heading">
-      <h2>Buy Email Accounts</h2>
-      <p>Instant temporary & alias email addresses.</p>
-    </div>
-    <div class="panel number-filter">
-      <label>SEARCH EMAIL SERVICE</label>
-      <input class="page-input" id="emailSearch" placeholder="Search Temp Mail, Alias..." oninput="updateEmailCards()">
-    </div>
-    <div class="panel selected-service" id="selectedEmailBox" style="margin-top:14px;border:1.5px solid #19c985;">
-      <h3>Selected Email</h3>
-      <p id="selectedEmail" style="font-weight:700;color:#19c985;">Tap any email service below to select</p>
-      <button class="primary-btn" id="buyEmailBtn" onclick="purchaseSelectedEmail()">Buy Email</button>
-      <p id="emailMessage" style="margin-top:10px;"></p>
-    </div>
-    <div class="section-heading" style="margin-top:18px;">
-      <h2>Email Services</h2>
-      <p>Live catalogue</p>
-    </div>
-    <div class="number-grid" id="emailGrid"></div>
-  `;
-}
-
-function updateEmailCards() {
-  const search = document.getElementById("emailSearch").value.toLowerCase();
-  const grid = document.getElementById("emailGrid");
-  const colors = ["blue", "purple", "green", "orange"];
-  const filtered = appState.services.emails.filter(item =>
-    item.service.toLowerCase().includes(search)
-  );
-  if (!filtered.length) {
-    grid.innerHTML = `<div class="panel empty-state"><b>No matching email services</b><p>Try another search.</p></div>`;
-    return;
-  }
-  grid.innerHTML = filtered.map((item, idx) => {
-    const isSelected = appState.selectedEmailId === item.id;
-    const cardStyle = isSelected
-      ? "cursor:pointer;border:1.5px solid #19c985;background:rgba(25,201,133,0.08);"
-      : "cursor:pointer;";
-    return `
-      <div class="number-card" style="${cardStyle}" onclick="selectEmailService('${escapeHtml(item.id)}')">
-        <div class="number-top">
-          <div class="service-icon ${colors[idx % colors.length]}">✉</div>
-          <span class="available">@${escapeHtml(item.domain)}</span>
-        </div>
-        <h3>${escapeHtml(item.service)}</h3>
-        <p>Instant inbox activation</p>
-        <div class="number-bottom">
-          <b>₹${Number(item.price).toFixed(2)}</b>
-          <button type="button" onclick="event.stopPropagation();selectEmailService('${escapeHtml(item.id)}')">${isSelected ? "Selected ✓" : "Select"}</button>
-        </div>
-      </div>
-    `;
-  }).join("");
-}
-
-function selectEmailService(serviceId) {
-  const item = appState.services.emails.find(e => e.id === serviceId);
-  if (!item) return;
-  appState.selectedEmailId = item.id;
-  const selEl = document.getElementById("selectedEmail");
-  if (selEl) selEl.textContent = `${item.service} — ₹${Number(item.price).toFixed(2)}`;
-  const msgEl = document.getElementById("emailMessage");
-  if (msgEl) msgEl.textContent = "";
-  updateEmailCards();
-  const box = document.getElementById("selectedEmailBox");
-  if (box) box.scrollIntoView({ behavior: "smooth", block: "center" });
-}
-
-async function purchaseSelectedEmail() {
-  const msg = document.getElementById("emailMessage");
-  const btn = document.getElementById("buyEmailBtn");
-  if (!appState.selectedEmailId) {
-    msg.textContent = "Please select an email service first.";
-    msg.style.color = "#ff7777";
-    return;
-  }
-  btn.disabled = true;
-  msg.textContent = "Creating email address...";
-  msg.style.color = "#19c985";
-  try {
-    const res = await apiRequest("/api/orders/buy", {
-      method: "POST",
-      body: JSON.stringify({ order_type: "email", service_id: appState.selectedEmailId })
-    });
-    appState.wallet.balance = res.balance;
-    await syncAccountData();
-    msg.textContent = `Activated: ${res.order.assigned_value}`;
-    setTimeout(() => showPage("mailhistory"), 1000);
-  } catch (err) {
-    msg.textContent = err.message;
-    msg.style.color = "#ff7777";
-  } finally {
-    if (btn) btn.disabled = false;
-  }
-}
-
-const QR_LIBRARY_URL = "https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js";
-let qrState = { order: null, pollTimer: null, countdownTimer: null };
-
-function walletHTML() {
-  if (!appState.token) return renderAuthBox();
-  const balance = Number(appState.wallet?.balance || 0).toFixed(2);
-  const totalRecharge = appState.transactions
-    .filter(tx => tx.type === "credit" && tx.status === "completed")
-    .reduce((sum, tx) => sum + Number(tx.amount || 0), 0)
-    .toFixed(2);
-
-  const txHtml = appState.transactions.length === 0
-    ? `<p class="demo-note">No transactions yet.</p>`
-    : appState.transactions.slice(0, 15).map(tx => `
-        <div class="account-row">
-          <span>${escapeHtml(tx.description)}</span>
-          <b style="color:${tx.type === "debit" ? "#ff7777" : "#19c985"}">
-            ${tx.type === "debit" ? "-" : "+"}₹${Number(tx.amount).toFixed(2)}
-          </b>
-        </div>
-      `).join("");
-
-  const chipStyle = 'style="padding:8px 14px;margin:4px;border-radius:20px;border:1px solid #19c985;background:transparent;color:#19c985;cursor:pointer"';
-
-  return `
-    <div class="stats-grid">
-      <div class="stat-card">
-        <div class="stat-top">Available Balance</div>
-        <h2>₹${balance}</h2>
-        <small>Current balance</small>
-      </div>
-      <div class="stat-card">
-        <div class="stat-top">Total Recharge</div>
-        <h2>₹${totalRecharge}</h2>
-        <small>Total recharged</small>
-      </div>
-    </div>
-    <div class="panel" style="margin-top:20px">
-      <h3>Recharge Wallet</h3>
-      <p class="demo-note">⚠️ Minimum Recharge: ₹20 · UPI (PhonePe • Paytm • GPay)</p>
-      <input class="page-input" type="number" min="20" id="rechargeAmount" placeholder="Enter amount (₹)">
-      <div>
-        <button ${chipStyle} onclick="setRechargeAmount(100)">₹100</button>
-        <button ${chipStyle} onclick="setRechargeAmount(500)">₹500</button>
-        <button ${chipStyle} onclick="setRechargeAmount(1000)">₹1000</button>
-        <button ${chipStyle} onclick="setRechargeAmount(2000)">₹2000</button>
-      </div>
-      <button class="primary-btn" id="rechargeBtn" onclick="startQrRecharge()">Generate & Pay Now</button>
-      <p id="rechargeMessage" style="margin-top:10px;"></p>
-      <div id="qrPanel"></div>
-    </div>
-    <div class="panel" id="walletTransactionsBox" style="margin-top:18px">
-      <h3>Wallet Transactions</h3>
-      ${txHtml}
-    </div>
-  `;
-}
-
-function setRechargeAmount(value) {
-  const input = document.getElementById("rechargeAmount");
-  if (input) input.value = value;
-}
-
-function loadQrLibrary() {
-  return new Promise((resolve, reject) => {
-    if (window.QRCode) return resolve();
-    const s = document.createElement("script");
-    s.src = QR_LIBRARY_URL;
-    s.onload = resolve;
-    s.onerror = () => reject(new Error("QR library load nahi hui. Internet check kariye."));
-    document.head.appendChild(s);
+  document.querySelectorAll(".sidebar-nav .nav-item").forEach((btn) => {
+    btn.classList.toggle("active", btn.getAttribute("data-page") === pageId);
   });
-}
 
-function stopQrTimers() {
-  clearInterval(qrState.pollTimer);
-  clearInterval(qrState.countdownTimer);
-  qrState.pollTimer = null;
-  qrState.countdownTimer = null;
-}
-
-function setQrNotice(text, color) {
-  const el = document.getElementById("utrMessage");
-  if (!el) return;
-  el.textContent = text;
-  el.style.color = color || "#19c985";
-}
-
-async function startQrRecharge() {
-  const amount = Number(document.getElementById("rechargeAmount").value);
-  const message = document.getElementById("rechargeMessage");
-  const btn = document.getElementById("rechargeBtn");
-  if (!Number.isFinite(amount) || amount < 20) {
-    message.textContent = "Minimum recharge ₹20 hai.";
-    message.style.color = "#ff7777";
-    return;
+  if (pageId === "dashboard") loadDashboardData();
+  if (pageId === "buy") {
+    loadServicesCatalog();
+    refreshActiveOrders(false);
   }
-  stopQrTimers();
-  btn.disabled = true;
-  message.textContent = "QR bana rahe hain...";
-  message.style.color = "#19c985";
+  if (pageId === "orders") loadOrdersHistory();
+  if (pageId === "transactions") loadWalletData();
+  if (pageId === "updates") loadUpdatesPage();
+  if (pageId === "admin") loadAdminPanel();
+}
+
+async function enterAppShell() {
+  document.getElementById("authScreen")?.classList.add("hidden");
+  document.getElementById("appShell")?.classList.remove("hidden");
+  if (currentUser) syncUserIdentityUI(currentUser);
+  await Promise.all([loadDashboardData(), loadServicesCatalog()]);
+  startActiveOrdersPolling();
+}
+
+// DASHBOARD DATA
+async function loadDashboardData() {
   try {
-    await loadQrLibrary();
-    const res = await apiRequest("/api/wallet/create-qr-order", {
-      method: "POST",
-      body: JSON.stringify({ amount })
-    });
-    qrState.order = res.order;
-    message.textContent = "";
-    renderQrPanel();
-    startQrTimers();
-  } catch (err) {
-    message.textContent = err.message;
-    message.style.color = "#ff7777";
-  } finally {
-    btn.disabled = false;
-  }
-}
+    const [dashRes, walletRes, ordersRes] = await Promise.all([
+      apiRequest("/api/dashboard"),
+      apiRequest("/api/wallet").catch(() => ({ transactions: [] })),
+      apiRequest("/api/orders").catch(() => ({ orders: [] })),
+    ]);
 
-function renderQrPanel() {
-  const panel = document.getElementById("qrPanel");
-  if (!panel || !qrState.order) return;
-  const o = qrState.order;
-  panel.innerHTML = `
-    <div class="panel" style="margin-top:16px;text-align:center">
-      <h3>Complete Payment</h3>
-      <p>Order: <b>${escapeHtml(o.id.slice(0, 8))}</b> · <b>₹${Number(o.amount).toFixed(2)}</b></p>
-      <div id="qrCanvas" style="display:flex;justify-content:center;margin:12px auto;background:#fff;padding:10px;border-radius:12px;width:fit-content"></div>
-      <p>⏳ Expires in <b id="qrCountdown">--:--</b></p>
-      <a href="${escapeHtml(o.upi_link)}" class="primary-btn" style="display:inline-block;text-decoration:none;margin:8px 0">Open UPI App</a>
-      <ol style="text-align:left;margin-top:10px">
-        <li>QR scan kariye (PhonePe, Paytm ya GPay se)</li>
-        <li>Amount ₹${Number(o.amount).toFixed(2)} check karke payment kariye</li>
-        <li>Payment ke baad 12-digit UTR (UPI Ref No.) copy kariye</li>
-        <li>Neeche UTR daalkar Submit kariye</li>
-      </ol>
-      <input class="page-input" id="utrInput" inputmode="numeric" maxlength="12" placeholder="12-digit UTR">
-      <button class="primary-btn" id="utrBtn" onclick="submitUtr()">Submit UTR</button>
-      <p id="utrMessage" style="margin-top:10px;"></p>
-      <button onclick="cancelQrPayment()" style="margin-top:10px;background:transparent;border:1px solid #ff7777;color:#ff7777;padding:8px 14px;border-radius:20px;cursor:pointer">✕ Cancel Payment</button>
-    </div>
-  `;
-  try {
-    new QRCode(document.getElementById("qrCanvas"), { text: o.upi_link, width: 220, height: 220 });
-  } catch (e) {
-    setQrNotice("QR image nahi bani. Upar 'Open UPI App' button use kariye.", "#ff7777");
-  }
-}
+    if (dashRes.profile) syncUserIdentityUI(dashRes.profile);
+    if (dashRes.wallet) updateBalanceUI(dashRes.wallet.balance);
 
-function startQrTimers() {
-  stopQrTimers();
-  const expiresAt = new Date(qrState.order.expires_at).getTime();
-  const tick = () => {
-    const el = document.getElementById("qrCountdown");
-    if (!el) return stopQrTimers();
-    const left = Math.max(0, Math.floor((expiresAt - Date.now()) / 1000));
-    el.textContent = `${String(Math.floor(left / 60)).padStart(2, "0")}:${String(left % 60).padStart(2, "0")}`;
-  };
-  tick();
-  qrState.countdownTimer = setInterval(tick, 1000);
-  qrState.pollTimer = setInterval(checkQrStatus, 5000);
-}
+    const txs = walletRes.transactions || [];
+    const totalRecharge = txs
+      .filter((t) => t.type === "credit" || t.type === "deposit" || t.type === "recharge")
+      .reduce((sum, t) => sum + Number(t.amount || 0), 0);
 
-async function checkQrStatus() {
-  if (!qrState.order || !document.getElementById("qrPanel")) return stopQrTimers();
-  try {
-    const res = await apiRequest(`/api/wallet/check-qr/${encodeURIComponent(qrState.order.id)}`);
-    const status = res.order.status;
-    if (status === "approved") {
-      stopQrTimers();
-      qrState.order = null;
-      await syncAccountData();
-      showPage("wallet");
-      alert("Wallet mein balance add ho gaya ✅");
-    } else if (status === "rejected") {
-      stopQrTimers();
-      setQrNotice("Ye recharge reject ho gaya. Support se contact kariye.", "#ff7777");
-    } else if (status === "expired") {
-      stopQrTimers();
-      setQrNotice("Ye QR expire ho gaya. Naya recharge banayiye.", "#ff7777");
-    }
-  } catch (err) {}
-}
+    const allOrders = ordersRes.orders || dashRes.recent_orders || [];
+    const totalOtpBought = allOrders.filter((o) => o.status !== "cancelled").length;
 
-async function submitUtr() {
-  const input = document.getElementById("utrInput");
-  const btn = document.getElementById("utrBtn");
-  const utr = (input?.value || "").replace(/\s/g, "");
-  if (!/^\d{12}$/.test(utr)) {
-    setQrNotice("UTR 12 digits ka hona chahiye.", "#ff7777");
-    return;
-  }
-  btn.disabled = true;
-  setQrNotice("UTR bhej rahe hain...", "#19c985");
-  try {
-    const res = await apiRequest("/api/wallet/submit-utr", {
-      method: "POST",
-      body: JSON.stringify({ order_id: qrState.order.id, utr })
-    });
-    setQrNotice(res.message, "#19c985");
-    input.disabled = true;
-  } catch (err) {
-    setQrNotice(err.message, "#ff7777");
-    btn.disabled = false;
-  }
-}
+    const statRec = document.getElementById("statTotalRecharge");
+    const statOtp = document.getElementById("statTotalOtpBought");
+    if (statRec) statRec.textContent = `₹${totalRecharge.toFixed(2)}`;
+    if (statOtp) statOtp.textContent = String(totalOtpBought);
 
-function cancelQrPayment() {
-  stopQrTimers();
-  qrState.order = null;
-  const panel = document.getElementById("qrPanel");
-  if (panel) panel.innerHTML = "";
-  const msg = document.getElementById("rechargeMessage");
-  if (msg) msg.textContent = "";
-}
-
-function renderOrdersList(typeFilter, emptyTitle, emptySub) {
-  if (!appState.token) return renderAuthBox();
-  const list = appState.orders.filter(o => o.order_type === typeFilter);
-  if (!list.length) {
-    return `
-      <div class="panel">
-        <div class="empty-state">
-          <div class="empty-icon">◷</div>
-          <b>${emptyTitle}</b>
-          <p>${emptySub}</p>
-        </div>
-      </div>
-    `;
-  }
-  const rows = list.map(o => `
-    <div class="account-row" style="flex-wrap:wrap;gap:8px;">
-      <div>
-        <b>${escapeHtml(o.service_name)}</b> — <span>${escapeHtml(o.assigned_value)}</span><br>
-        <small>₹${Number(o.price).toFixed(2)} · ${escapeHtml(o.status.toUpperCase())}</small>
-      </div>
-      <div>
-        ${o.otp_code ? `<b>OTP: ${escapeHtml(o.otp_code)}</b>` : ""}
-        ${o.status === "active" && !o.otp_code
-          ? `<button class="secondary-btn" onclick="checkOrderSms('${escapeHtml(o.id)}')">Refresh</button>
-             <button class="secondary-btn" onclick="cancelOrder('${escapeHtml(o.id)}')">Cancel</button>`
-          : ""}
-      </div>
-    </div>
-  `).join("");
-  return `<div class="panel">${rows}</div>`;
-}
-
-async function checkOrderSms(orderId) {
-  try {
-    await apiRequest(`/api/orders/${encodeURIComponent(orderId)}/check`);
-    await syncAccountData();
-    const container = document.getElementById("activeNumbersContainer");
-    if (container) {
-      container.innerHTML = renderActiveNumbersSection();
-    } else {
-      const activeNav = document.querySelector(".nav-link.active");
-      showPage(activeNav ? activeNav.dataset.page : "numbers");
+    const updatesCount = (dashRes.updates || []).length;
+    const notifBadge = document.getElementById("notifBadge");
+    if (notifBadge) {
+      notifBadge.textContent = String(updatesCount || 1);
     }
   } catch (err) {
-    alert(err.message);
+    console.error("Dashboard load error:", err.message);
   }
 }
 
-async function cancelOrder(orderId) {
+// SERVICES & TOP SERVICES OVERVIEW
+async function loadServicesCatalog() {
   try {
-    const res = await apiRequest(`/api/orders/${encodeURIComponent(orderId)}/cancel`, { method: "POST" });
-    appState.wallet.balance = res.balance;
-    await syncAccountData();
-    const container = document.getElementById("activeNumbersContainer");
-    if (container) {
-      container.innerHTML = renderActiveNumbersSection();
-    } else {
-      const activeNav = document.querySelector(".nav-link.active");
-      showPage(activeNav ? activeNav.dataset.page : "numbers");
+    const res = await apiRequest("/api/services");
+    catalogData.numbers = res.numbers || [];
+    catalogData.emails = res.emails || [];
+
+    const searchInput = document.getElementById("serviceSearchInput");
+    if (searchInput) {
+      searchInput.placeholder = `Search ${catalogData.numbers.length} services...`;
     }
+
+    renderTopServicesOverview();
+    renderServiceCatalog();
   } catch (err) {
-    alert(err.message);
+    console.error("Services load error:", err.message);
   }
 }
 
-function updatesHTML() {
-  if (!appState.updates.length) {
-    return `<div class="panel"><h3>Latest Updates</h3><div class="empty-state"><div class="empty-icon">◉</div><b>No new updates</b><p>Announcements will appear here.</p></div></div>`;
-  }
-  const rows = appState.updates.map(u => `
-    <div class="account-row" style="display:block;padding:12px 0;">
-      <b>[${escapeHtml(u.tag.toUpperCase())}] ${escapeHtml(u.title)}</b>
-      <p style="margin-top:4px;">${escapeHtml(u.content)}</p>
-    </div>
-  `).join("");
-  return `<div class="panel"><h3>Latest Updates</h3>${rows}</div>`;
-}
+function renderTopServicesOverview() {
+  const container = document.getElementById("topServicesList");
+  if (!container) return;
 
-function supportHTML() {
-  if (!appState.token) return renderAuthBox();
-  const rows = appState.tickets.length === 0
-    ? `<p class="demo-note">No tickets submitted yet.</p>`
-    : appState.tickets.map(t => `
-        <div class="account-row" style="display:block;padding:10px 0;">
-          <b>${escapeHtml(t.subject)}</b> — <small>${escapeHtml(t.status.toUpperCase())}</small>
-          <p>${escapeHtml(t.message)}</p>
-          ${t.admin_reply ? `<p style="color:#19c985;"><b>Reply:</b> ${escapeHtml(t.admin_reply)}</p>` : ""}
-        </div>
-      `).join("");
-  return `
-    <div class="panel">
-      <h3>Contact Support</h3>
-      <p class="demo-note">Describe your issue below.</p>
-      <input class="page-input" id="supportSubject" placeholder="Subject">
-      <textarea class="page-input" id="supportMessage" rows="4" placeholder="Write your message..."></textarea>
-      <button class="primary-btn" onclick="submitSupportTicket()">Submit Request</button>
-      <p id="supportFeedback" style="margin-top:10px;"></p>
-    </div>
-    <div class="panel" style="margin-top:18px;">
-      <h3>Your Support Tickets</h3>
-      ${rows}
-    </div>
-  `;
-}
-
-async function submitSupportTicket() {
-  const subject = (document.getElementById("supportSubject").value || "").trim();
-  const message = (document.getElementById("supportMessage").value || "").trim();
-  const feedback = document.getElementById("supportFeedback");
-  if (!subject || !message) {
-    feedback.textContent = "Please fill both subject and message.";
-    feedback.style.color = "#ff7777";
+  const items = catalogData.numbers.slice(0, 8);
+  if (items.length === 0) {
+    container.innerHTML = `<div class="empty-sub">No services available right now.</div>`;
     return;
   }
-  try {
-    await apiRequest("/api/support", { method: "POST", body: JSON.stringify({ subject, message }) });
-    await syncAccountData();
-    showPage("support");
-  } catch (err) {
-    feedback.textContent = err.message;
-    feedback.style.color = "#ff7777";
-  }
-}
 
-function profileHTML() {
-  if (!appState.token) return renderAuthBox();
-  return `
-    <div class="panel">
-      <h3>Personal Information</h3>
-      <div class="account-row"><span>Name</span><b>${escapeHtml(appState.user?.full_name || "Not set")}</b></div>
-      <div class="account-row"><span>Email</span><b>${escapeHtml(appState.user?.email || "")}</b></div>
-      <div class="account-row"><span>Account Status</span><b class="status">● Active</b></div>
-      <div class="account-row"><span>Account Type</span><b>${escapeHtml((appState.user?.role || "user").toUpperCase())}</b></div>
-      <div style="margin-top:16px;">
-        <label>UPDATE DISPLAY NAME</label>
-        <input class="page-input" id="profileNameInput" value="${escapeHtml(appState.user?.full_name || "")}">
-        <button class="primary-btn" onclick="updateProfileName()">Save Name</button>
-        <p id="profileFeedback" style="margin-top:8px;"></p>
-      </div>
-    </div>
-  `;
-}
-
-async function updateProfileName() {
-  const fullName = (document.getElementById("profileNameInput").value || "").trim();
-  const feedback = document.getElementById("profileFeedback");
-  try {
-    const res = await apiRequest("/api/profile", { method: "PATCH", body: JSON.stringify({ full_name: fullName }) });
-    appState.user = res.profile;
-    updateHeaderUI();
-    feedback.textContent = "Profile updated!";
-    feedback.style.color = "#19c985";
-  } catch (err) {
-    feedback.textContent = err.message;
-    feedback.style.color = "#ff7777";
-  }
-}
-
-function settingsHTML() {
-  return `
-    <div class="panel">
-      <h3>Account Settings</h3>
-      <div class="account-row"><span>Theme</span><b>Dark</b></div>
-      <div class="account-row"><span>Backend API</span><b class="status">● Connected</b></div>
-      <div class="account-row"><span>Version</span><b>1.0.0</b></div>
-      ${appState.token ? `<button class="secondary-btn" style="margin-top:14px;" onclick="logoutUser()">Sign Out</button>` : ""}
-    </div>
-  `;
-}
-
-async function renderAdminPanel() {
-  const content = document.getElementById("content");
-  if (!content) return;
-  content.innerHTML = `<div class="panel"><p class="demo-note">Loading pending requests...</p></div>`;
-  try {
-    const data = await apiRequest("/api/admin/recharges?status=submitted");
-    const list = data.recharges || [];
-    if (!list.length) {
-      content.innerHTML = `
-        <div class="panel" style="text-align:center;">
-          <p class="demo-note">No pending recharge requests.</p>
-          <button class="primary-btn" onclick="renderAdminPanel()">↻ Refresh</button>
+  container.innerHTML = items
+    .map((item) => {
+      const brand = getBrandStyle(item.service);
+      const serverMatch = item.service.match(/\[(S\d+)\]/i);
+      const serverLabel = serverMatch ? serverMatch[1] : "S1";
+      const cleanName = item.service.replace(/\s*\[S\d+\]/i, "");
+      return `
+        <div class="top-service-row" onclick="quickSelectService('${escapeHtml(item.id)}')">
+          <div class="svc-brand-badge" style="background:${brand.bg}">${escapeHtml(brand.label)}</div>
+          <div class="svc-row-info">
+            <div class="svc-row-top">
+              <span class="svc-row-name">${escapeHtml(cleanName)}</span>
+              <span class="svc-row-price">₹${Number(item.price).toFixed(2)}</span>
+            </div>
+            <div class="svc-row-meta">
+              <span>${getCountryFlag(item.country)}</span>
+              <span>🖥️ ${escapeHtml(serverLabel)}</span>
+            </div>
+          </div>
+          <span class="svc-chevron">›</span>
         </div>
       `;
-      return;
-    }
-    content.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-        <span>Pending: <b>${list.length}</b></span>
-        <button class="primary-btn" style="padding:6px 12px;font-size:12px;" onclick="renderAdminPanel()">↻ Refresh</button>
-      </div>
-      ${list.map(r => `
-        <div class="panel" id="adm-req-${escapeHtml(r.id)}" style="margin-bottom:12px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-            <b style="font-size:18px;color:#19c985;">₹${Number(r.amount).toFixed(2)}</b>
-            <small>${new Date(r.created_at).toLocaleString()}</small>
+    })
+    .join("");
+}
+
+function quickSelectService(serviceId) {
+  buyMode = "number";
+  selectedServiceId = serviceId;
+  navigateTo("buy");
+}
+
+function setBuyMode(mode) {
+  buyMode = mode;
+  selectedServiceId = null;
+  document.getElementById("buyModeNumbersBtn")?.classList.toggle("active", mode === "number");
+  document.getElementById("buyModeEmailsBtn")?.classList.toggle("active", mode === "email");
+  renderServiceCatalog();
+}
+
+function renderServiceCatalog() {
+  const container = document.getElementById("serviceCatalogList");
+  const buyBtn = document.getElementById("mainBuyBtn");
+  if (!container) return;
+
+  const query = (document.getElementById("serviceSearchInput")?.value || "").trim().toLowerCase();
+  const sourceList = buyMode === "number" ? catalogData.numbers : catalogData.emails;
+  const filtered = query
+    ? sourceList.filter((s) => String(s.service || "").toLowerCase().includes(query))
+    : sourceList.slice(0, 60);
+
+  if (buyBtn) {
+    buyBtn.disabled = !selectedServiceId;
+  }
+
+  if (filtered.length === 0) {
+    container.innerHTML = `<div class="empty-box-state"><div class="empty-sub">No matching services found.</div></div>`;
+    return;
+  }
+
+  container.innerHTML = filtered
+    .map((item) => {
+      const brand = getBrandStyle(item.service);
+      const isSelected = String(item.id) === String(selectedServiceId);
+      return `
+        <div class="catalog-item-row ${isSelected ? "selected" : ""}" onclick="selectServiceItem('${escapeHtml(item.id)}')">
+          <div class="svc-brand-badge" style="background:${brand.bg}">${escapeHtml(brand.label)}</div>
+          <div class="svc-row-info">
+            <div class="svc-row-name">${escapeHtml(item.service)} ${buyMode === "number" ? getCountryFlag(item.country) : ""}</div>
+            <span class="price-chip-green">₹${Number(item.price).toFixed(2)}</span>
           </div>
-          <div style="margin-bottom:4px;">UTR: <b>${escapeHtml(r.utr || "-")}</b></div>
-          <div style="font-size:12px;color:#94a3b8;margin-bottom:12px;">User: ${escapeHtml(r.user_email || r.user_id)}</div>
-          <div style="display:flex;gap:10px;">
-            <button class="primary-btn" style="flex:1;" onclick="handleAdminAction('${escapeHtml(r.id)}','approve')">✓ Approve</button>
-            <button class="secondary-btn" style="flex:1;border-color:#ff7777;color:#ff7777;" onclick="handleAdminAction('${escapeHtml(r.id)}','reject')">✕ Reject</button>
+          <div class="select-check-circle">✓</div>
+        </div>
+      `;
+    })
+    .join("");
+}
+
+function selectServiceItem(id) {
+  selectedServiceId = id;
+  renderServiceCatalog();
+}
+
+async function executeSelectedPurchase() {
+  if (!selectedServiceId) return;
+  const btn = document.getElementById("mainBuyBtn");
+  btn.disabled = true;
+  btn.textContent = "PURCHASING...";
+  try {
+    const res = await apiRequest("/api/orders/buy", {
+      method: "POST",
+      body: JSON.stringify({
+        order_type: buyMode,
+        service_id: selectedServiceId,
+      }),
+    });
+    updateBalanceUI(res.balance);
+    showToast("Number Purchased");
+    await refreshActiveOrders(false);
+  } catch (err) {
+    showToast(err.message, "error");
+  } finally {
+    btn.disabled = !selectedServiceId;
+    btn.textContent = "BUY";
+  }
+}
+
+// ACTIVE ORDERS & POLLING
+async function refreshActiveOrders(manual = false) {
+  try {
+    const res = await apiRequest("/api/orders?status=active");
+    const activeOrders = res.orders || [];
+
+    for (const ord of activeOrders) {
+      await apiRequest(`/api/orders/${ord.id}/check`).catch(() => null);
+    }
+
+    const latestRes = await apiRequest("/api/orders");
+    const allOrders = latestRes.orders || [];
+    const currentActive = allOrders.filter(
+      (o) => o.status === "active" || (o.status === "received" && Date.now() - new Date(o.created_at).getTime() < 20 * 60 * 1000)
+    );
+
+    renderActiveOrders(currentActive);
+    if (manual) showToast("Active numbers refreshed");
+  } catch (err) {
+    if (manual) showToast(err.message, "error");
+  }
+}
+
+function renderActiveOrders(orders) {
+  const container = document.getElementById("activeOrdersContainer");
+  if (!container) return;
+
+  if (!orders || orders.length === 0) {
+    container.innerHTML = `
+      <div class="empty-box-state">
+        <div class="empty-inbox-icon">📥</div>
+        <div class="empty-title">No active numbers</div>
+        <div class="empty-sub">Buy a number to get started</div>
+      </div>
+    `;
+    return;
+  }
+
+  container.innerHTML = orders
+    .map((o) => {
+      const hasOtp = Boolean(o.otp_code);
+      return `
+        <div class="active-order-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong>${escapeHtml(o.service_name)}</strong>
+            <span class="price-chip-green">₹${Number(o.price).toFixed(2)}</span>
+          </div>
+          <div class="active-num-big">
+            <span>${escapeHtml(o.assigned_value)}</span>
+            <button type="button" class="mini-pill-btn" onclick="copyText('${escapeHtml(o.assigned_value)}')">📋 Copy</button>
+          </div>
+          ${
+            hasOtp
+              ? `<div class="otp-received-box" onclick="copyText('${escapeHtml(o.otp_code)}')">OTP: ${escapeHtml(o.otp_code)} (Tap to copy)</div>`
+              : `<div class="otp-waiting-box">Waiting for SMS ••••••</div>`
+          }
+          <div class="active-btn-row">
+            <button type="button" class="btn-sms-blue" onclick="refreshActiveOrders(true)">💬 CHECK SMS</button>
+            ${
+              !hasOtp && o.status === "active"
+                ? `<button type="button" class="btn-cancel-red" onclick="cancelActiveOrder('${escapeHtml(o.id)}')">✕ CANCEL</button>`
+                : `<button type="button" class="mini-pill-btn" onclick="navigateTo('orders')">✓ DONE</button>`
+            }
           </div>
         </div>
-      `).join("")}
-    `;
-  } catch (err) {
-    content.innerHTML = `<div class="panel"><p style="color:#ff7777;">${escapeHtml(err.message)}</p></div>`;
-  }
+      `;
+    })
+    .join("");
 }
 
-async function handleAdminAction(id, action) {
-  const endpoint = action === "approve" ? `/api/admin/approve-recharge/${id}` : `/api/admin/reject-recharge/${id}`;
+async function cancelActiveOrder(orderId) {
   try {
-    await apiRequest(endpoint, { method: "POST" });
-    const card = document.getElementById("adm-req-" + id);
-    if (card) card.remove();
-    await syncAccountData();
-    alert(action === "approve" ? "Approved & Wallet Credited ✅" : "Request Rejected");
+    const res = await apiRequest(`/api/orders/${orderId}/cancel`, { method: "POST" });
+    if (res.balance !== undefined) updateBalanceUI(res.balance);
+    showToast("Order cancelled & refunded to wallet");
+    await refreshActiveOrders(false);
+    loadDashboardData();
   } catch (err) {
-    alert(err.message);
+    showToast(err.message, "error");
   }
 }
 
-function showPage(page, clickedLink = null) {
-  if (!pageData[page]) return;
-  document.getElementById("page-title").textContent = pageData[page][0];
-  document.getElementById("page-subtitle").textContent = pageData[page][1];
-  const content = document.getElementById("content");
+function startActiveOrdersPolling() {
+  if (activePollTimer) clearInterval(activePollTimer);
+  activePollTimer = setInterval(() => {
+    const buyPage = document.getElementById("page-buy");
+    if (authToken && buyPage && !buyPage.classList.contains("hidden")) {
+      refreshActiveOrders(false);
+    }
+  }, 5000);
+}
 
-  if (activeNumberPollTimer) {
-    clearInterval(activeNumberPollTimer);
-    activeNumberPollTimer = null;
+function copyText(text) {
+  navigator.clipboard?.writeText(String(text));
+  showToast(`Copied: ${text}`);
+}
+
+// RECHARGE FLOW
+function openUpiForm() {
+  document.getElementById("upiRechargeFormWrap")?.classList.remove("hidden");
+}
+
+function setRechargeAmount(amt) {
+  const input = document.getElementById("rechargeAmountInput");
+  if (input) input.value = amt;
+}
+
+async function createRechargeRequest() {
+  const amount = Number(document.getElementById("rechargeAmountInput")?.value || 0);
+  if (amount < 20) {
+    showToast("Minimum recharge amount is ₹20", "error");
+    return;
   }
-
-  if (page === "dashboard") {
-    content.innerHTML = dashboardHTML();
-    const dateEl = document.getElementById("dashboardDate");
-    if (dateEl) {
-      dateEl.textContent = new Date().toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" });
+  const btn = document.getElementById("generateQrBtn");
+  btn.disabled = true;
+  try {
+    const res = await apiRequest("/api/recharge/create", {
+      method: "POST",
+      body: JSON.stringify({ amount }),
+    });
+    const qrBox = document.getElementById("qrResultBox");
+    if (qrBox) {
+      const upiUrl = res.upi_url || res.upiLink || "";
+      const qrImg = res.qr_url || (upiUrl ? `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(upiUrl)}` : "");
+      qrBox.classList.remove("hidden");
+      qrBox.innerHTML = `
+        <div style="font-weight:800;margin-bottom:8px;">Pay ₹${amount.toFixed(2)} via UPI</div>
+        ${qrImg ? `<img src="${qrImg}" alt="UPI QR" style="width:200px;height:200px;border-radius:10px;margin:0 auto 10px;display:block;" />` : ""}
+        <div style="font-size:0.8rem;color:#475569;">Ref: ${escapeHtml(res.reference_id || res.recharge?.id || "Generated")}</div>
+      `;
     }
-  } else if (page === "numbers") {
-    content.innerHTML = numbersHTML();
-    if (appState.token) {
-      updateNumberCards();
-      activeNumberPollTimer = setInterval(async () => {
-        const activeOrders = appState.orders.filter(o => o.order_type === "number" && o.status === "active");
-        if (!activeOrders.length) return;
-        for (const o of activeOrders) {
-          await apiRequest(`/api/orders/${encodeURIComponent(o.id)}/check`).catch(() => {});
-        }
-        await syncAccountData();
-        const container = document.getElementById("activeNumbersContainer");
-        if (container) container.innerHTML = renderActiveNumbersSection();
-      }, 4000);
-    }
-  } else if (page === "emails") {
-    content.innerHTML = emailsHTML();
-    if (appState.token) updateEmailCards();
-  } else if (page === "wallet") {
-    content.innerHTML = walletHTML();
-  } else if (page === "history") {
-    content.innerHTML = renderOrdersList("number", "No number history", "Your number orders will appear here.");
-  } else if (page === "mailhistory") {
-    content.innerHTML = renderOrdersList("email", "No email history", "Your email orders will appear here.");
-  } else if (page === "updates") {
-    content.innerHTML = updatesHTML();
-  } else if (page === "support") {
-    content.innerHTML = supportHTML();
-  } else if (page === "profile") {
-    content.innerHTML = profileHTML();
-  } else if (page === "settings") {
-    content.innerHTML = settingsHTML();
-  } else if (page === "admin") {
-    renderAdminPanel();
+    showToast("UPI QR Generated!");
+  } catch (err) {
+    showToast(err.message, "error");
+  } finally {
+    btn.disabled = false;
   }
+}
 
-  document.querySelectorAll(".nav-link").forEach(link => {
-    if (clickedLink) {
-      link.classList.toggle("active", link === clickedLink);
-    } else {
-      link.classList.toggle("active", link.dataset.page === page && !link.dataset.scroll);
+// HISTORY, UPDATES & PROFILE
+async function loadOrdersHistory() {
+  const container = document.getElementById("ordersHistoryList");
+  if (!container) return;
+  try {
+    const res = await apiRequest("/api/orders");
+    const orders = res.orders || [];
+    if (orders.length === 0) {
+      container.innerHTML = `<div class="empty-sub">No numbers purchased yet.</div>`;
+      return;
     }
-  });
-  closeMenu();
+    container.innerHTML = orders
+      .map(
+        (o) => `
+        <div class="history-card-item">
+          <div style="display:flex;justify-content:space-between;font-weight:700;">
+            <span>${escapeHtml(o.service_name)}</span>
+            <span style="color:var(--emerald);">₹${Number(o.price).toFixed(2)}</span>
+          </div>
+          <div style="margin-top:4px;font-weight:800;">${escapeHtml(o.assigned_value)}</div>
+          <div style="margin-top:4px;color:var(--text-secondary);">
+            Status: <strong>${escapeHtml(o.status)}</strong> ${o.otp_code ? `| OTP: <strong style="color:var(--emerald);">${escapeHtml(o.otp_code)}</strong>` : ""}
+          </div>
+        </div>
+      `
+      )
+      .join("");
+  } catch (err) {
+    container.innerHTML = `<div class="empty-sub">${escapeHtml(err.message)}</div>`;
+  }
 }
 
-function toggleMenu() {
-  document.getElementById("sidebar").classList.toggle("open");
-  document.getElementById("overlay").classList.toggle("show");
-}
-
-function closeMenu() {
-  document.getElementById("sidebar").classList.remove("open");
-  document.getElementById("overlay").classList.remove("show");
-}
-
-document.querySelectorAll(".nav-link").forEach(link => {
-  link.addEventListener("click", function (event) {
-    event.preventDefault();
-    const page = this.dataset.page;
-    if (!page) return;
-    showPage(page, this);
-    if (this.dataset.scroll === "tx") {
-      setTimeout(() => {
-        const txBox = document.getElementById("walletTransactionsBox");
-        if (txBox) txBox.scrollIntoView({ behavior: "smooth" });
-      }, 150);
+async function loadWalletData() {
+  const container = document.getElementById("transactionsHistoryList");
+  if (!container) return;
+  try {
+    const res = await apiRequest("/api/wallet");
+    if (res.wallet) updateBalanceUI(res.wallet.balance);
+    const txs = res.transactions || [];
+    if (txs.length === 0) {
+      container.innerHTML = `<div class="empty-sub">No transactions found.</div>`;
+      return;
     }
-  });
+    container.innerHTML = txs
+      .map(
+        (t) => `
+        <div class="history-card-item">
+          <div style="display:flex;justify-content:space-between;font-weight:700;">
+            <span>${escapeHtml(t.description || t.type)}</span>
+            <span style="color:${t.type === "debit" ? "#ef4444" : "#0bb864"};">
+              ${t.type === "debit" ? "-" : "+"}₹${Number(t.amount).toFixed(2)}
+            </span>
+          </div>
+          <div style="font-size:0.74rem;color:var(--text-muted);margin-top:4px;">
+            ${new Date(t.created_at).toLocaleString()} • ${escapeHtml(t.status || "completed")}
+          </div>
+        </div>
+      `
+      )
+      .join("");
+  } catch (err) {
+    container.innerHTML = `<div class="empty-sub">${escapeHtml(err.message)}</div>`;
+  }
+}
+
+async function loadUpdatesPage() {
+  const container = document.getElementById("updatesListContainer");
+  if (!container) return;
+  try {
+    const res = await apiRequest("/api/updates");
+    const list = res.updates || [];
+    container.innerHTML =
+      list.length === 0
+        ? `<div class="empty-sub">No announcements yet.</div>`
+        : list
+            .map(
+              (u) => `
+              <div class="history-card-item">
+                <div style="font-weight:800;color:var(--emerald);margin-bottom:4px;">${escapeHtml(u.title)}</div>
+                <div>${escapeHtml(u.content)}</div>
+              </div>
+            `
+            )
+            .join("");
+  } catch (err) {
+    container.innerHTML = `<div class="empty-sub">${escapeHtml(err.message)}</div>`;
+  }
+}
+
+async function saveProfileName() {
+  const full_name = document.getElementById("profileNameInput")?.value.trim();
+  if (!full_name) return;
+  try {
+    const res = await apiRequest("/api/profile", {
+      method: "PATCH",
+      body: JSON.stringify({ full_name }),
+    });
+    syncUserIdentityUI(res.profile);
+    showToast("Profile updated!");
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+}
+
+async function loadAdminPanel() {
+  const balEl = document.getElementById("adminProviderBalances");
+  const ordEl = document.getElementById("adminRecentOrders");
+  if (!balEl || !ordEl) return;
+  try {
+    const [balRes, ovRes] = await Promise.all([
+      apiRequest("/api/admin/provider-balance").catch(() => ({ providers: [] })),
+      apiRequest("/api/admin/overview"),
+    ]);
+    balEl.innerHTML =
+      `<h3 style="margin-bottom:8px;">Connected Supplier Balances</h3>` +
+      (balRes.providers || [])
+        .map((p) => `<div class="history-card-item"><strong>[${escapeHtml(p.tag)}] ${escapeHtml(p.name)}</strong>: ${escapeHtml(JSON.stringify(p.balance ?? p.raw ?? p.error))}</div>`)
+        .join("");
+
+    ordEl.innerHTML =
+      `<h3 style="margin-bottom:8px;">Recent Platform Orders (${(ovRes.recent_orders || []).length})</h3>` +
+      (ovRes.recent_orders || [])
+        .slice(0, 15)
+        .map((o) => `<div class="history-card-item"><strong>${escapeHtml(o.service_name)}</strong> • ${escapeHtml(o.assigned_value)} • ${escapeHtml(o.status)} ${o.otp_code ? `(${escapeHtml(o.otp_code)})` : ""}</div>`)
+        .join("");
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+}
+
+// BOOTSTRAP
+window.addEventListener("DOMContentLoaded", async () => {
+  initTheme();
+  const didAdminLogin = await tryAdminMagicLink();
+  if (didAdminLogin) return;
+
+  if (authToken) {
+    enterAppShell();
+  }
 });
-
-(async function initApp() {
-  const urlParams = new URLSearchParams(window.location.search);
-  const magicKeyFromUrl = urlParams.get("admin");
-
-  if (magicKeyFromUrl) {
-    window.history.replaceState({}, document.title, window.location.pathname);
-    await loginWithAdminKey(magicKeyFromUrl, false);
-  } else if (!appState.token && appState.adminKey) {
-    await loginWithAdminKey(appState.adminKey, true);
-  }
-
-  updateHeaderUI();
-  showPage(magicKeyFromUrl && appState.token ? "admin" : "dashboard");
-  await syncAccountData();
-
-  if (magicKeyFromUrl && appState.token) {
-    showPage("admin");
-  } else {
-    const activeNav = document.querySelector(".nav-link.active");
-    showPage(activeNav ? activeNav.dataset.page : "dashboard", activeNav);
-  }
-})();
