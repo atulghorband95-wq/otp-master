@@ -14,6 +14,19 @@
   <!-- Floating Toast Container -->
   <div id="toastContainer" class="toast-container"></div>
 
+  <!-- Cancel Confirmation Modal -->
+  <div id="cancelConfirmModal" class="modal-backdrop hidden" onclick="closeCancelModal(event)">
+    <div class="modal-card" onclick="event.stopPropagation()">
+      <div class="modal-warn-circle">!</div>
+      <h3 class="modal-title">Cancel Number?</h3>
+      <p id="cancelModalSubtitle" class="modal-desc">Are you sure you want to cancel this number? Amount will be refunded to your wallet.</p>
+      <div class="modal-actions">
+        <button type="button" class="modal-btn-no" onclick="closeCancelModal()">No</button>
+        <button type="button" id="cancelConfirmYesBtn" class="modal-btn-yes" onclick="confirmCancelOrder()">Yes</button>
+      </div>
+    </div>
+  </div>
+
   <!-- AUTH VIEW (Login / Register) -->
   <div id="authScreen" class="auth-screen">
     <div class="auth-card">
@@ -32,7 +45,6 @@
         <button type="button" id="tabSignupBtn" class="auth-tab" onclick="switchAuthTab('signup')">Register</button>
       </div>
 
-      <!-- Login Form -->
       <form id="loginForm" class="auth-form" onsubmit="handleLogin(event)">
         <div class="input-group">
           <label for="loginEmail">Email Address</label>
@@ -47,7 +59,6 @@
         </button>
       </form>
 
-      <!-- Signup Form -->
       <form id="signupForm" class="auth-form hidden" onsubmit="handleSignup(event)">
         <div class="input-group">
           <label for="signupName">Full Name</label>
@@ -83,20 +94,17 @@
       </button>
 
       <div class="header-right-actions">
-        <!-- Green Balance Pill -->
         <button type="button" class="balance-pill" onclick="navigateTo('recharge')" title="Add Funds">
           <span class="rupee-circle">₹</span>
           <span id="headerBalanceText">0.00</span>
         </button>
 
-        <!-- Support Headset Button (Coming Soon) -->
         <button type="button" class="icon-btn-circle" aria-label="Contact Support" onclick="showComingSoon('Contact Support')">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
           </svg>
         </button>
 
-        <!-- Theme Toggle Button -->
         <button type="button" id="themeToggleBtn" class="icon-btn-circle" aria-label="Toggle Theme" onclick="toggleTheme()">
           <svg id="themeIconMoon" width="17" height="17" viewBox="0 0 24 24" fill="currentColor">
             <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
@@ -114,7 +122,6 @@
           </svg>
         </button>
 
-        <!-- Notification Bell -->
         <button type="button" class="icon-btn-circle bell-btn" aria-label="Notifications" onclick="navigateTo('updates')">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor">
             <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
@@ -125,7 +132,7 @@
       </div>
     </header>
 
-    <!-- Slide-Out Sidebar Overlay & White Drawer -->
+    <!-- Slide-Out Sidebar Drawer -->
     <div id="sidebarBackdrop" class="sidebar-backdrop hidden" onclick="closeSidebar()"></div>
     <aside id="sidebarDrawer" class="sidebar-drawer" aria-hidden="true">
       <div class="sidebar-header">
@@ -228,7 +235,6 @@
           <span class="nav-label">Check SMS Format</span>
         </button>
 
-        <!-- Admin Panel Link (Shown only to Admin) -->
         <button type="button" id="adminNavBtn" class="nav-item hidden" data-page="admin" onclick="navigateTo('admin')">
           <span class="nav-icon">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -239,7 +245,6 @@
         </button>
       </nav>
 
-      <!-- Bottom User Card + Logout -->
       <div class="sidebar-footer">
         <button type="button" class="sidebar-profile-card" onclick="navigateTo('profile')">
           <div id="sidebarAvatar" class="sidebar-avatar">AG</div>
@@ -263,7 +268,6 @@
     <main class="main-container">
       <!-- 1. DASHBOARD VIEW -->
       <section id="page-dashboard" class="page-view active">
-        <!-- Welcome Hero Card -->
         <div class="welcome-hero-card">
           <div class="hey-badge">
             <span>👋</span>
@@ -281,7 +285,6 @@
           </div>
         </div>
 
-        <!-- 3 Stats Cards (Available Balance, Total Recharge, Total OTP Bought) -->
         <div class="stats-grid">
           <div class="stat-card">
             <div class="stat-label">AVAILABLE BALANCE</div>
@@ -297,7 +300,6 @@
           </div>
         </div>
 
-        <!-- Top Services Overview Card -->
         <div class="section-card">
           <div class="section-card-header">
             <span class="fire-emoji">🔥</span>
@@ -309,19 +311,25 @@
         </div>
       </section>
 
-      <!-- 2. BUY NUMBER / EMAIL VIEW -->
+      <!-- 2. BUY NUMBER / EMAIL VIEW (PART 2 UPGRADED) -->
       <section id="page-buy" class="page-view hidden">
         <div class="pill-switcher">
           <button type="button" id="buyModeNumbersBtn" class="pill-switch-btn active" onclick="setBuyMode('number')">Numbers</button>
           <button type="button" id="buyModeEmailsBtn" class="pill-switch-btn" onclick="setBuyMode('email')">Emails</button>
         </div>
 
-        <div class="search-box-wrap">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
-            <circle cx="11" cy="11" r="8" />
-            <line x1="21" y1="21" x2="16.65" y2="16.65" />
-          </svg>
-          <input type="text" id="serviceSearchInput" placeholder="Search services..." oninput="renderServiceCatalog()" />
+        <div class="search-filter-row">
+          <div class="search-box-wrap">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+              <circle cx="11" cy="11" r="8" />
+              <line x1="21" y1="21" x2="16.65" y2="16.65" />
+            </svg>
+            <input type="text" id="serviceSearchInput" placeholder="Search services..." oninput="renderServiceCatalog()" />
+            <button type="button" id="clearSearchBtn" class="search-clear-btn hidden" onclick="clearServiceSearch()">✕</button>
+          </div>
+          <button type="button" id="favFilterBtn" class="fav-filter-btn" onclick="toggleFavFilter()" title="Show Favorites">
+            ★
+          </button>
         </div>
 
         <div id="serviceCatalogList" class="service-catalog-box"></div>
@@ -330,14 +338,43 @@
           BUY
         </button>
 
-        <!-- Active Numbers Card -->
+        <!-- Auto Clicker Tool Card -->
+        <div id="autoClickerCard" class="tool-card">
+          <div class="tool-left">
+            <div class="tool-icon-box">⚡</div>
+            <div>
+              <div class="tool-title">Auto Clicker</div>
+              <div id="autoClickerStatus" class="tool-sub">Tap to activate</div>
+            </div>
+          </div>
+          <div class="tool-right">
+            <select id="autoClickerTarget" class="tool-select" aria-label="Auto Clicker Quantity" onchange="updateAutoClickerTarget()">
+              <option value="1">Buy 1</option>
+              <option value="2">Buy 2</option>
+              <option value="3">Buy 3</option>
+            </select>
+            <label class="toggle-switch">
+              <input type="checkbox" id="autoClickerToggle" onchange="toggleAutoClicker(this.checked)" />
+              <span class="toggle-slider"></span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Active Numbers Panel -->
         <div class="section-card active-numbers-panel">
           <div class="active-panel-header">
             <div class="active-title-wrap">
-              <span class="green-dot"></span>
-              <h3>Active Numbers</h3>
+              <span class="green-dot pulse-dot"></span>
+              <h3>Active Numbers <span id="activeCountBadge" class="count-muted">(0)</span></h3>
             </div>
-            <button type="button" class="mini-pill-btn" onclick="refreshActiveOrders(true)">↻ REFRESH</button>
+            <div class="active-header-tools">
+              <button type="button" class="mini-pill-btn" onclick="copyAllActiveNumbers()">📋 COPY ALL</button>
+              <label class="sound-pill-toggle" title="OTP Sound Alert">
+                <span id="soundToggleLabel">🔊 SOUND ON</span>
+                <input type="checkbox" id="soundAlertToggle" checked onchange="toggleSoundAlert(this.checked)" />
+                <span class="mini-slider"></span>
+              </label>
+            </div>
           </div>
           <div id="activeOrdersContainer" class="active-orders-list">
             <div class="empty-box-state">
@@ -391,7 +428,6 @@
             </button>
           </div>
 
-          <!-- UPI Form -->
           <div id="upiRechargeFormWrap" class="upi-box hidden">
             <div class="min-recharge-banner">⚠️ Minimum Recharge: ₹20</div>
             <label class="amount-label" for="rechargeAmountInput">ENTER AMOUNT</label>
@@ -478,8 +514,6 @@
         </div>
       </section>
 
-
-      
       <!-- 8. PROFILE VIEW -->
       <section id="page-profile" class="page-view hidden">
         <div class="section-card">
@@ -518,4 +552,3 @@
   <script src="script.js"></script>
 </body>
 </html>
-
