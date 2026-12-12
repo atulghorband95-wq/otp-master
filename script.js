@@ -1,4 +1,3 @@
-
 const API_BASE_URL =
   new URLSearchParams(window.location.search).get("api") ||
   localStorage.getItem("otp_master_api") ||
@@ -10,20 +9,53 @@ let walletBalance = 0;
 let buyMode = "number";
 let catalogData = { numbers: [], emails: [] };
 let selectedServiceId = null;
-let activePollTimer = null;
 
-// Brand Color & Short Icon Helper for Top Services Overview
+// Part 2 State
+let favoriteServiceIds = new Set(JSON.parse(localStorage.getItem("otp_master_favs") || "[]"));
+let showFavoritesOnly = false;
+let soundAlertEnabled = localStorage.getItem("otp_master_sound") !== "false";
+let activeOrdersList = [];
+let knownReceivedOtpIds = new Set();
+let hasLoadedInitialOrders = false;
+let pendingCancelOrder = null;
+
+// Order -> Service ID mapping for 1-click REBUY
+let orderServiceMap = JSON.parse(localStorage.getItem("otp_master_order_svc_map") || "{}");
+
+// Auto Clicker State
+let autoClickerActive = false;
+let autoClickerTargetCount = 1;
+let autoClickerBoughtCount = 0;
+let autoClickerAttempts = 0;
+let autoClickerTimeout = null;
+
+// Timers
+let activePollTimer = null;
+let countdownTicker = null;
+
+const HOT_KEYWORDS = [
+  "whatsapp", "telegram", "zomato", "swiggy", "blinkit", "bigbasket",
+  "flipkart", "gmail", "google", "instagram", "amazon", "yahoo", "meesho", "zepto"
+];
+
+function isHotService(serviceName) {
+  const s = String(serviceName || "").toLowerCase();
+  return HOT_KEYWORDS.some((kw) => s.includes(kw));
+}
+
 function getBrandStyle(serviceName) {
   const s = String(serviceName || "").toLowerCase();
   if (s.includes("bigbasket")) return { label: "bb", bg: "#84c225" };
   if (s.includes("zomato")) return { label: "Z", bg: "#e23744" };
   if (s.includes("swiggy")) return { label: "S", bg: "#fc8019" };
-  if (s.includes("blinkit")) return { label: "b", bg: "#f8cb46" };
+  if (s.includes("blinkit")) return { label: "b", bg: "#e6b800" };
+  if (s.includes("zepto")) return { label: "Zp", bg: "#7c3aed" };
   if (s.includes("flipkart")) return { label: "F", bg: "#2874f0" };
   if (s.includes("whatsapp")) return { label: "WA", bg: "#25d366" };
   if (s.includes("telegram")) return { label: "TG", bg: "#229ed9" };
   if (s.includes("instagram")) return { label: "IG", bg: "#e1306c" };
   if (s.includes("google") || s.includes("gmail")) return { label: "G", bg: "#ea4335" };
+  if (s.includes("yahoo")) return { label: "Y!", bg: "#6001d2" };
   if (s.includes("uber")) return { label: "U", bg: "#111827" };
   if (s.includes("amazon")) return { label: "a", bg: "#ff9900" };
   if (s.includes("meesho")) return { label: "M", bg: "#9f2089" };
@@ -43,12 +75,20 @@ function getCountryFlag(code) {
   return `🌐 ${c}`;
 }
 
+function parseServerTag(serviceName) {
+  const match = String(serviceName || "").match(/\[(S\d+)\]/i);
+  const tag = match ? match[1].toUpperCase() : "S1";
+  const cleanName = String(serviceName || "").replace(/\s*\[S\d+\]/i, "").trim();
+  return { cleanName, tag };
+}
+
 function escapeHtml(str) {
   return String(str ?? "")
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 function showToast(message, type = "success") {
@@ -69,6 +109,51 @@ function showToast(message, type = "success") {
 function showComingSoon(featureName) {
   closeSidebar();
   showToast(`${featureName} — Coming Soon!`, "info");
+}
+
+// WEB AUDIO OTP NOTIFICATION SOUND
+function playOtpSound() {
+  if (!soundAlertEnabled) return;
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+
+    [880, 1174.66].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, now + i * 0.14);
+      gain.gain.setValueAtTime(0.18, now + i * 0.14);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.14 + 0.25);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + i * 0.14);
+      osc.stop(now + i * 0.14 + 0.26);
+    });
+  } catch {
+    // Browser autoplay policy may block until user interacts
+  }
+}
+
+function initSoundToggleUI() {
+  const toggle = document.getElementById("soundAlertToggle");
+  const label = document.getElementById("soundToggleLabel");
+  if (toggle) toggle.checked = soundAlertEnabled;
+  if (label) label.textContent = soundAlertEnabled ? "🔊 SOUND ON" : "🔇 SOUND OFF";
+}
+
+function toggleSoundAlert(isOn) {
+  soundAlertEnabled = Boolean(isOn);
+  localStorage.setItem("otp_master_sound", String(soundAlertEnabled));
+  initSoundToggleUI();
+  if (soundAlertEnabled) {
+    playOtpSound();
+    showToast("OTP Sound Alert ON");
+  } else {
+    showToast("OTP Sound Alert OFF", "info");
+  }
 }
 
 // THEME TOGGLE (Dark / Light)
@@ -213,10 +298,12 @@ async function tryAdminMagicLink() {
 }
 
 function handleLogout(silent = false) {
+  stopAutoClicker();
   authToken = "";
   currentUser = null;
   localStorage.removeItem("otp_master_token");
   if (activePollTimer) clearInterval(activePollTimer);
+  if (countdownTicker) clearInterval(countdownTicker);
   closeSidebar();
   document.getElementById("appShell")?.classList.add("hidden");
   document.getElementById("authScreen")?.classList.remove("hidden");
@@ -246,9 +333,7 @@ function syncUserIdentityUI(profile) {
   if (emailEl) emailEl.textContent = email;
 
   const avatarEl = document.getElementById("sidebarAvatar");
-  if (avatarEl) {
-    avatarEl.textContent = rawName.slice(0, 2).toUpperCase();
-  }
+  if (avatarEl) avatarEl.textContent = rawName.slice(0, 2).toUpperCase();
 
   const profEmail = document.getElementById("profileEmailInput");
   const profName = document.getElementById("profileNameInput");
@@ -256,14 +341,15 @@ function syncUserIdentityUI(profile) {
   if (profName) profName.value = profile.full_name || "";
 
   const adminBtn = document.getElementById("adminNavBtn");
-  if (adminBtn) {
-    adminBtn.classList.toggle("hidden", profile.role !== "admin");
-  }
+  if (adminBtn) adminBtn.classList.toggle("hidden", profile.role !== "admin");
 }
 
 // NAVIGATION
 function navigateTo(pageId) {
   closeSidebar();
+  if (pageId !== "buy" && autoClickerActive) {
+    stopAutoClicker();
+  }
   document.querySelectorAll(".page-view").forEach((sec) => sec.classList.add("hidden"));
   const target = document.getElementById(`page-${pageId}`);
   if (target) target.classList.remove("hidden");
@@ -286,9 +372,11 @@ function navigateTo(pageId) {
 async function enterAppShell() {
   document.getElementById("authScreen")?.classList.add("hidden");
   document.getElementById("appShell")?.classList.remove("hidden");
+  initSoundToggleUI();
   if (currentUser) syncUserIdentityUI(currentUser);
   await Promise.all([loadDashboardData(), loadServicesCatalog()]);
   startActiveOrdersPolling();
+  startCountdownTicker();
 }
 
 // DASHBOARD DATA
@@ -318,15 +406,13 @@ async function loadDashboardData() {
 
     const updatesCount = (dashRes.updates || []).length;
     const notifBadge = document.getElementById("notifBadge");
-    if (notifBadge) {
-      notifBadge.textContent = String(updatesCount || 1);
-    }
+    if (notifBadge) notifBadge.textContent = String(updatesCount || 1);
   } catch (err) {
     console.error("Dashboard load error:", err.message);
   }
 }
 
-// SERVICES & TOP SERVICES OVERVIEW
+// SERVICES, FAVORITES & SEARCH
 async function loadServicesCatalog() {
   try {
     const res = await apiRequest("/api/services");
@@ -335,7 +421,8 @@ async function loadServicesCatalog() {
 
     const searchInput = document.getElementById("serviceSearchInput");
     if (searchInput) {
-      searchInput.placeholder = `Search ${catalogData.numbers.length} services...`;
+      const count = buyMode === "number" ? catalogData.numbers.length : catalogData.emails.length;
+      searchInput.placeholder = `Search ${count} services...`;
     }
 
     renderTopServicesOverview();
@@ -349,7 +436,12 @@ function renderTopServicesOverview() {
   const container = document.getElementById("topServicesList");
   if (!container) return;
 
-  const items = catalogData.numbers.slice(0, 8);
+  const hotFirst = [
+    ...catalogData.numbers.filter((i) => isHotService(i.service)),
+    ...catalogData.numbers.filter((i) => !isHotService(i.service)),
+  ];
+  const items = hotFirst.slice(0, 8);
+
   if (items.length === 0) {
     container.innerHTML = `<div class="empty-sub">No services available right now.</div>`;
     return;
@@ -358,9 +450,7 @@ function renderTopServicesOverview() {
   container.innerHTML = items
     .map((item) => {
       const brand = getBrandStyle(item.service);
-      const serverMatch = item.service.match(/\[(S\d+)\]/i);
-      const serverLabel = serverMatch ? serverMatch[1] : "S1";
-      const cleanName = item.service.replace(/\s*\[S\d+\]/i, "");
+      const { cleanName, tag } = parseServerTag(item.service);
       return `
         <div class="top-service-row" onclick="quickSelectService('${escapeHtml(item.id)}')">
           <div class="svc-brand-badge" style="background:${brand.bg}">${escapeHtml(brand.label)}</div>
@@ -371,7 +461,7 @@ function renderTopServicesOverview() {
             </div>
             <div class="svc-row-meta">
               <span>${getCountryFlag(item.country)}</span>
-              <span>🖥️ ${escapeHtml(serverLabel)}</span>
+              <span>🖥️ ${escapeHtml(tag)}</span>
             </div>
           </div>
           <span class="svc-chevron">›</span>
@@ -384,49 +474,128 @@ function renderTopServicesOverview() {
 function quickSelectService(serviceId) {
   buyMode = "number";
   selectedServiceId = serviceId;
+  document.getElementById("buyModeNumbersBtn")?.classList.add("active");
+  document.getElementById("buyModeEmailsBtn")?.classList.remove("active");
   navigateTo("buy");
 }
 
 function setBuyMode(mode) {
+  stopAutoClicker();
   buyMode = mode;
   selectedServiceId = null;
   document.getElementById("buyModeNumbersBtn")?.classList.toggle("active", mode === "number");
   document.getElementById("buyModeEmailsBtn")?.classList.toggle("active", mode === "email");
+  const searchInput = document.getElementById("serviceSearchInput");
+  if (searchInput) {
+    const count = mode === "number" ? catalogData.numbers.length : catalogData.emails.length;
+    searchInput.placeholder = `Search ${count} services...`;
+  }
+  renderServiceCatalog();
+}
+
+function clearServiceSearch() {
+  const input = document.getElementById("serviceSearchInput");
+  if (input) input.value = "";
+  renderServiceCatalog();
+}
+
+function toggleFavFilter() {
+  showFavoritesOnly = !showFavoritesOnly;
+  document.getElementById("favFilterBtn")?.classList.toggle("active", showFavoritesOnly);
+  renderServiceCatalog();
+}
+
+function toggleFavoriteService(event, serviceId) {
+  event.stopPropagation();
+  const idStr = String(serviceId);
+  if (favoriteServiceIds.has(idStr)) {
+    favoriteServiceIds.delete(idStr);
+  } else {
+    favoriteServiceIds.add(idStr);
+  }
+  localStorage.setItem("otp_master_favs", JSON.stringify(Array.from(favoriteServiceIds)));
   renderServiceCatalog();
 }
 
 function renderServiceCatalog() {
   const container = document.getElementById("serviceCatalogList");
   const buyBtn = document.getElementById("mainBuyBtn");
+  const searchInput = document.getElementById("serviceSearchInput");
+  const clearBtn = document.getElementById("clearSearchBtn");
   if (!container) return;
 
-  const query = (document.getElementById("serviceSearchInput")?.value || "").trim().toLowerCase();
-  const sourceList = buyMode === "number" ? catalogData.numbers : catalogData.emails;
-  const filtered = query
-    ? sourceList.filter((s) => String(s.service || "").toLowerCase().includes(query))
-    : sourceList.slice(0, 60);
+  const query = (searchInput?.value || "").trim().toLowerCase();
+  if (clearBtn) clearBtn.classList.toggle("hidden", !query);
 
-  if (buyBtn) {
-    buyBtn.disabled = !selectedServiceId;
+  const sourceList = buyMode === "number" ? catalogData.numbers : catalogData.emails;
+  let filtered = sourceList;
+
+  if (showFavoritesOnly) {
+    filtered = filtered.filter((s) => favoriteServiceIds.has(String(s.id)));
   }
 
-  if (filtered.length === 0) {
-    container.innerHTML = `<div class="empty-box-state"><div class="empty-sub">No matching services found.</div></div>`;
+  if (query) {
+    filtered = filtered.filter((s) => String(s.service || "").toLowerCase().includes(query));
+  }
+
+  // Sort favorites first, then selected item, then hot services
+  const sorted = [...filtered].sort((a, b) => {
+    const aFav = favoriteServiceIds.has(String(a.id)) ? 1 : 0;
+    const bFav = favoriteServiceIds.has(String(b.id)) ? 1 : 0;
+    if (bFav !== aFav) return bFav - aFav;
+    if (!query) {
+      const aHot = isHotService(a.service) ? 1 : 0;
+      const bHot = isHotService(b.service) ? 1 : 0;
+      if (bHot !== aHot) return bHot - aHot;
+    }
+    return 0;
+  });
+
+  const displayList = sorted.slice(0, 80);
+
+  // Update Buy button state & label
+  const selectedItem = sourceList.find((s) => String(s.id) === String(selectedServiceId));
+  if (buyBtn) {
+    buyBtn.disabled = !selectedItem;
+    buyBtn.textContent = selectedItem
+      ? `BUY — ₹${Number(selectedItem.price).toFixed(2)}`
+      : "BUY";
+  }
+
+  if (displayList.length === 0) {
+    container.innerHTML = `<div class="empty-box-state"><div class="empty-sub">${
+      showFavoritesOnly ? "No favorite services yet. Tap ☆ on any service." : "No matching services found."
+    }</div></div>`;
     return;
   }
 
-  container.innerHTML = filtered
+  container.innerHTML = displayList
     .map((item) => {
       const brand = getBrandStyle(item.service);
+      const { cleanName, tag } = parseServerTag(item.service);
       const isSelected = String(item.id) === String(selectedServiceId);
+      const isStarred = favoriteServiceIds.has(String(item.id));
+      const isHot = isHotService(cleanName);
+      const stockLabel = item.stock !== undefined ? `${item.stock} left` : "Instant";
+
       return `
         <div class="catalog-item-row ${isSelected ? "selected" : ""}" onclick="selectServiceItem('${escapeHtml(item.id)}')">
+          <button type="button" class="star-btn ${isStarred ? "starred" : ""}" onclick="toggleFavoriteService(event, '${escapeHtml(item.id)}')" aria-label="Favorite">
+            ${isStarred ? "★" : "☆"}
+          </button>
           <div class="svc-brand-badge" style="background:${brand.bg}">${escapeHtml(brand.label)}</div>
           <div class="svc-row-info">
-            <div class="svc-row-name">${escapeHtml(item.service)} ${buyMode === "number" ? getCountryFlag(item.country) : ""}</div>
-            <span class="price-chip-green">₹${Number(item.price).toFixed(2)}</span>
+            <div class="svc-row-name">${escapeHtml(cleanName)}</div>
+            <div class="catalog-meta-line">
+              <span class="price-chip-green">₹${Number(item.price).toFixed(2)}</span>
+              ${buyMode === "number" ? `<span class="server-chip">${getCountryFlag(item.country)} • 🖥️ ${escapeHtml(tag)}</span>` : ""}
+              <span class="stock-chip">${escapeHtml(stockLabel)}</span>
+            </div>
           </div>
-          <div class="select-check-circle">✓</div>
+          <div class="catalog-right-col">
+            ${isHot ? `<span class="hot-badge">🔥 HOT</span>` : ""}
+            <div class="select-check-circle">✓</div>
+          </div>
         </div>
       `;
     })
@@ -438,31 +607,129 @@ function selectServiceItem(id) {
   renderServiceCatalog();
 }
 
+function saveOrderServiceMapping(orderId, serviceId, orderType) {
+  if (!orderId || !serviceId) return;
+  orderServiceMap[String(orderId)] = { service_id: String(serviceId), order_type: orderType };
+  const keys = Object.keys(orderServiceMap);
+  if (keys.length > 100) {
+    delete orderServiceMap[keys[0]];
+  }
+  localStorage.setItem("otp_master_order_svc_map", JSON.stringify(orderServiceMap));
+}
+
+async function buyByServiceId(orderType, serviceId, silentError = false) {
+  const res = await apiRequest("/api/orders/buy", {
+    method: "POST",
+    body: JSON.stringify({
+      order_type: orderType,
+      service_id: serviceId,
+    }),
+  });
+  if (res.balance !== undefined) updateBalanceUI(res.balance);
+  if (res.order?.id) {
+    saveOrderServiceMapping(res.order.id, serviceId, orderType);
+  }
+  showToast("Number Purchased");
+  await refreshActiveOrders(false);
+  return res;
+}
+
 async function executeSelectedPurchase() {
   if (!selectedServiceId) return;
   const btn = document.getElementById("mainBuyBtn");
+  const prevText = btn.textContent;
   btn.disabled = true;
   btn.textContent = "PURCHASING...";
   try {
-    const res = await apiRequest("/api/orders/buy", {
-      method: "POST",
-      body: JSON.stringify({
-        order_type: buyMode,
-        service_id: selectedServiceId,
-      }),
-    });
-    updateBalanceUI(res.balance);
-    showToast("Number Purchased");
-    await refreshActiveOrders(false);
+    await buyByServiceId(buyMode, selectedServiceId);
   } catch (err) {
     showToast(err.message, "error");
   } finally {
     btn.disabled = !selectedServiceId;
-    btn.textContent = "BUY";
+    btn.textContent = prevText;
+    renderServiceCatalog();
   }
 }
 
-// ACTIVE ORDERS & POLLING
+// AUTO CLICKER ENGINE
+function updateAutoClickerTarget() {
+  const select = document.getElementById("autoClickerTarget");
+  autoClickerTargetCount = Math.max(1, Number(select?.value || 1));
+}
+
+function toggleAutoClicker(checked) {
+  if (checked) {
+    if (!selectedServiceId) {
+      document.getElementById("autoClickerToggle").checked = false;
+      showToast("Pehle koi service select karein", "error");
+      return;
+    }
+    updateAutoClickerTarget();
+    autoClickerActive = true;
+    autoClickerBoughtCount = 0;
+    autoClickerAttempts = 0;
+    document.getElementById("autoClickerCard")?.classList.add("active-running");
+    updateAutoClickerStatusUI("Starting auto-buy...");
+    runAutoClickerCycle();
+  } else {
+    stopAutoClicker();
+    showToast("Auto Clicker stopped", "info");
+  }
+}
+
+function stopAutoClicker() {
+  autoClickerActive = false;
+  if (autoClickerTimeout) {
+    clearTimeout(autoClickerTimeout);
+    autoClickerTimeout = null;
+  }
+  const toggle = document.getElementById("autoClickerToggle");
+  if (toggle) toggle.checked = false;
+  document.getElementById("autoClickerCard")?.classList.remove("active-running");
+  updateAutoClickerStatusUI("Tap to activate");
+}
+
+function updateAutoClickerStatusUI(text) {
+  const el = document.getElementById("autoClickerStatus");
+  if (el) el.textContent = text;
+}
+
+async function runAutoClickerCycle() {
+  if (!autoClickerActive || !selectedServiceId) {
+    stopAutoClicker();
+    return;
+  }
+
+  autoClickerAttempts += 1;
+  updateAutoClickerStatusUI(
+    `Buying (${autoClickerBoughtCount}/${autoClickerTargetCount}) • Try #${autoClickerAttempts}`
+  );
+
+  try {
+    await buyByServiceId(buyMode, selectedServiceId, true);
+    autoClickerBoughtCount += 1;
+
+    if (autoClickerBoughtCount >= autoClickerTargetCount) {
+      showToast(`Auto Clicker done! (${autoClickerBoughtCount} purchased)`);
+      stopAutoClicker();
+      return;
+    }
+  } catch (err) {
+    const msg = String(err.message || "");
+    if (/insufficient|balance|session expired/i.test(msg)) {
+      showToast(msg, "error");
+      stopAutoClicker();
+      return;
+    }
+    updateAutoClickerStatusUI(`Retrying #${autoClickerAttempts} (${autoClickerBoughtCount}/${autoClickerTargetCount})...`);
+  }
+
+  if (autoClickerActive) {
+    autoClickerTimeout = setTimeout(runAutoClickerCycle, 2300);
+  }
+}
+
+// ACTIVE ORDERS, REBUY, SMS CHECK & 2-MIN CANCEL LOCK
 async function refreshActiveOrders(manual = false) {
   try {
     const res = await apiRequest("/api/orders?status=active");
@@ -475,18 +742,50 @@ async function refreshActiveOrders(manual = false) {
     const latestRes = await apiRequest("/api/orders");
     const allOrders = latestRes.orders || [];
     const currentActive = allOrders.filter(
-      (o) => o.status === "active" || (o.status === "received" && Date.now() - new Date(o.created_at).getTime() < 20 * 60 * 1000)
+      (o) =>
+        o.status === "active" ||
+        (o.status === "received" && Date.now() - new Date(o.created_at).getTime() < 20 * 60 * 1000)
     );
 
+    // Detect newly received OTPs for Sound Alert
+    let newlyReceivedOtp = false;
+    for (const ord of currentActive) {
+      if (ord.otp_code) {
+        if (hasLoadedInitialOrders && !knownReceivedOtpIds.has(String(ord.id))) {
+          newlyReceivedOtp = true;
+        }
+        knownReceivedOtpIds.add(String(ord.id));
+      }
+    }
+    hasLoadedInitialOrders = true;
+
+    if (newlyReceivedOtp) {
+      playOtpSound();
+      showToast("New OTP Received!");
+    }
+
+    activeOrdersList = currentActive;
     renderActiveOrders(currentActive);
-    if (manual) showToast("Active numbers refreshed");
+    if (manual) showToast("SMS status checked");
   } catch (err) {
     if (manual) showToast(err.message, "error");
   }
 }
 
+function formatRemainingCountdown(order) {
+  if (order.status === "received" || order.otp_code) return "RECEIVED";
+  const createdMs = new Date(order.created_at).getTime();
+  const expiresMs = order.expires_at ? new Date(order.expires_at).getTime() : createdMs + 20 * 60 * 1000;
+  const diffSec = Math.max(0, Math.floor((expiresMs - Date.now()) / 1000));
+  const mins = String(Math.floor(diffSec / 60)).padStart(2, "0");
+  const secs = String(diffSec % 60).padStart(2, "0");
+  return `${mins}:${secs}`;
+}
+
 function renderActiveOrders(orders) {
   const container = document.getElementById("activeOrdersContainer");
+  const countBadge = document.getElementById("activeCountBadge");
+  if (countBadge) countBadge.textContent = `(${orders ? orders.length : 0})`;
   if (!container) return;
 
   if (!orders || orders.length === 0) {
@@ -503,27 +802,54 @@ function renderActiveOrders(orders) {
   container.innerHTML = orders
     .map((o) => {
       const hasOtp = Boolean(o.otp_code);
+      const brand = getBrandStyle(o.service_name);
+      const { cleanName, tag } = parseServerTag(o.service_name);
+      const expiresMs = o.expires_at
+        ? new Date(o.expires_at).getTime()
+        : new Date(o.created_at).getTime() + 20 * 60 * 1000;
+
       return `
         <div class="active-order-card">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <strong>${escapeHtml(o.service_name)}</strong>
-            <span class="price-chip-green">₹${Number(o.price).toFixed(2)}</span>
+          <div class="active-card-top">
+            <div class="active-svc-left">
+              <div class="svc-brand-badge" style="width:30px;height:30px;font-size:0.72rem;background:${brand.bg}">${escapeHtml(brand.label)}</div>
+              <div style="min-width:0;">
+                <div class="active-svc-name">${escapeHtml(cleanName)}</div>
+                <div style="font-size:0.7rem;color:var(--text-secondary);">₹${Number(o.price).toFixed(2)} • 🖥️ ${escapeHtml(tag)}</div>
+              </div>
+            </div>
+            <span class="timer-badge ${hasOtp ? "done" : ""}" data-countdown-exp="${hasOtp ? "done" : expiresMs}">
+              ${hasOtp ? "✓ RECEIVED" : `⏱ ${formatRemainingCountdown(o)}`}
+            </span>
           </div>
+
           <div class="active-num-big">
             <span>${escapeHtml(o.assigned_value)}</span>
-            <button type="button" class="mini-pill-btn" onclick="copyText('${escapeHtml(o.assigned_value)}')">📋 Copy</button>
+            <button type="button" class="copy-icon-pill" onclick="copyText('${escapeHtml(o.assigned_value)}')">📋 COPY</button>
           </div>
+
           ${
             hasOtp
-              ? `<div class="otp-received-box" onclick="copyText('${escapeHtml(o.otp_code)}')">OTP: ${escapeHtml(o.otp_code)} (Tap to copy)</div>`
-              : `<div class="otp-waiting-box">Waiting for SMS ••••••</div>`
+              ? `<div class="otp-received-box" onclick="copyText('${escapeHtml(o.otp_code)}')">
+                  <div class="otp-code-line">
+                    <span>OTP: ${escapeHtml(o.otp_code)}</span>
+                    <span style="font-size:0.72rem;">📋 TAP TO COPY</span>
+                  </div>
+                  ${o.sms_text ? `<div class="otp-sms-preview">${escapeHtml(o.sms_text)}</div>` : ""}
+                </div>`
+              : `<div class="otp-waiting-box">
+                  <span>Waiting for SMS</span>
+                  <span class="waiting-dots">••••••</span>
+                </div>`
           }
-          <div class="active-btn-row">
-            <button type="button" class="btn-sms-blue" onclick="refreshActiveOrders(true)">💬 CHECK SMS</button>
+
+          <div class="active-btn-grid-3">
+            <button type="button" class="btn-rebuy-green" onclick="rebuyOrder('${escapeHtml(o.id)}')">↻ REBUY</button>
+            <button type="button" class="btn-sms-blue" onclick="checkSingleOrderSms('${escapeHtml(o.id)}')">💬 SMS</button>
             ${
               !hasOtp && o.status === "active"
-                ? `<button type="button" class="btn-cancel-red" onclick="cancelActiveOrder('${escapeHtml(o.id)}')">✕ CANCEL</button>`
-                : `<button type="button" class="mini-pill-btn" onclick="navigateTo('orders')">✓ DONE</button>`
+                ? `<button type="button" class="btn-cancel-red" onclick="openCancelModal('${escapeHtml(o.id)}')">✕ CANCEL</button>`
+                : `<button type="button" class="btn-done-muted" onclick="navigateTo('orders')">✓ HISTORY</button>`
             }
           </div>
         </div>
@@ -532,15 +858,127 @@ function renderActiveOrders(orders) {
     .join("");
 }
 
-async function cancelActiveOrder(orderId) {
+function startCountdownTicker() {
+  if (countdownTicker) clearInterval(countdownTicker);
+  countdownTicker = setInterval(() => {
+    document.querySelectorAll("[data-countdown-exp]").forEach((el) => {
+      const expAttr = el.getAttribute("data-countdown-exp");
+      if (!expAttr || expAttr === "done") return;
+      const diffSec = Math.max(0, Math.floor((Number(expAttr) - Date.now()) / 1000));
+      const mins = String(Math.floor(diffSec / 60)).padStart(2, "0");
+      const secs = String(diffSec % 60).padStart(2, "0");
+      el.textContent = `⏱ ${mins}:${secs}`;
+    });
+  }, 1000);
+}
+
+async function checkSingleOrderSms(orderId) {
   try {
-    const res = await apiRequest(`/api/orders/${orderId}/cancel`, { method: "POST" });
+    const res = await apiRequest(`/api/orders/${orderId}/check`);
+    if (res.order?.otp_code) {
+      if (!knownReceivedOtpIds.has(String(orderId))) {
+        knownReceivedOtpIds.add(String(orderId));
+        playOtpSound();
+      }
+      showToast(`OTP Received: ${res.order.otp_code}`);
+    } else {
+      showToast("Waiting for SMS... Please try again shortly", "info");
+    }
+    await refreshActiveOrders(false);
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+}
+
+async function rebuyOrder(orderId) {
+  const ord = activeOrdersList.find((o) => String(o.id) === String(orderId));
+  if (!ord) return;
+
+  const mapped = orderServiceMap[String(orderId)];
+  let targetType = mapped?.order_type || ord.order_type || "number";
+  let targetServiceId = mapped?.service_id || null;
+
+  if (!targetServiceId) {
+    const pool = targetType === "email" ? catalogData.emails : catalogData.numbers;
+    const exactMatch = pool.find((s) => String(s.service).toLowerCase() === String(ord.service_name).toLowerCase());
+    if (exactMatch) targetServiceId = exactMatch.id;
+  }
+
+  if (!targetServiceId) {
+    showToast("Service dubara list se select karke BUY karein", "error");
+    return;
+  }
+
+  try {
+    await buyByServiceId(targetType, targetServiceId);
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+}
+
+function copyAllActiveNumbers() {
+  if (!activeOrdersList || activeOrdersList.length === 0) {
+    showToast("No active numbers to copy", "info");
+    return;
+  }
+  const allNums = activeOrdersList.map((o) => o.assigned_value).join("\n");
+  navigator.clipboard?.writeText(allNums);
+  showToast(`Copied ${activeOrdersList.length} number(s)`);
+}
+
+// CANCEL MODAL & 2-MINUTE LOCK
+function openCancelModal(orderId) {
+  const ord = activeOrdersList.find((o) => String(o.id) === String(orderId));
+  if (!ord) return;
+  pendingCancelOrder = ord;
+  const sub = document.getElementById("cancelModalSubtitle");
+  if (sub) {
+    sub.textContent = `Are you sure you want to cancel ${ord.assigned_value}? Amount (₹${Number(ord.price).toFixed(2)}) will be refunded to wallet.`;
+  }
+  document.getElementById("cancelConfirmModal")?.classList.remove("hidden");
+}
+
+function closeCancelModal() {
+  pendingCancelOrder = null;
+  document.getElementById("cancelConfirmModal")?.classList.add("hidden");
+}
+
+async function confirmCancelOrder() {
+  if (!pendingCancelOrder) return;
+  const ord = pendingCancelOrder;
+
+  // 2-Minute (120 seconds) cancel lock check
+  const createdMs = new Date(ord.created_at).getTime();
+  const elapsedSec = Math.floor((Date.now() - createdMs) / 1000);
+  const remainingSec = 120 - elapsedSec;
+
+  if (remainingSec > 0) {
+    closeCancelModal();
+    showToast(`You can cancel this number after ${remainingSec} second(s)`, "error");
+    return;
+  }
+
+  const yesBtn = document.getElementById("cancelConfirmYesBtn");
+  if (yesBtn) {
+    yesBtn.disabled = true;
+    yesBtn.textContent = "Cancelling...";
+  }
+
+  try {
+    const res = await apiRequest(`/api/orders/${ord.id}/cancel`, { method: "POST" });
     if (res.balance !== undefined) updateBalanceUI(res.balance);
-    showToast("Order cancelled & refunded to wallet");
+    closeCancelModal();
+    showToast("Number cancelled & refunded to wallet");
     await refreshActiveOrders(false);
     loadDashboardData();
   } catch (err) {
+    closeCancelModal();
     showToast(err.message, "error");
+  } finally {
+    if (yesBtn) {
+      yesBtn.disabled = false;
+      yesBtn.textContent = "Yes";
+    }
   }
 }
 
@@ -734,6 +1172,7 @@ async function loadAdminPanel() {
 // BOOTSTRAP
 window.addEventListener("DOMContentLoaded", async () => {
   initTheme();
+  initSoundToggleUI();
   const didAdminLogin = await tryAdminMagicLink();
   if (didAdminLogin) return;
 
